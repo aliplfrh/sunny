@@ -1109,10 +1109,21 @@ function segmentControl(options, value, onChange) {
 
 /* Hotkey capture — minimal satu modifier (atau tombol F1–F24). */
 let hotkeyBtnRef = null;
+let hotkeyWrapRef = null;
 let savingHotkey = false;
 
 function hotkeyLabel(accel) {
   return accel.replace(/\bSuper\b/gi, "Win").replace(/\+/g, " + ");
+}
+
+/* The recorder is a single control, not the whole Settings window. */
+function isRecorderTarget(target) {
+  return Boolean(target) && (target === hotkeyBtnRef || target === hotkeyWrapRef ||
+    Boolean(hotkeyWrapRef?.contains?.(target)));
+}
+
+function recorderHasFocus(e) {
+  return Boolean(hotkeyBtnRef) && isRecorderTarget(e?.target);
 }
 
 function cancelHotkeyCapture() {
@@ -1212,6 +1223,8 @@ function hotkeyControl() {
     capturingHotkey = true;
     btn.classList.add("capturing");
     btn.textContent = "Press a shortcut…";
+    // Keep the recorder as the key target; capture is scoped to this control.
+    btn.focus?.({ preventScroll: true });
   };
 
   // Windows can consume this combo before WebView receives it. No recording needed.
@@ -1222,6 +1235,7 @@ function hotkeyControl() {
 
   wrap.append(btn, winSpace);
   hotkeyBtnRef = btn;
+  hotkeyWrapRef = wrap;
   return wrap;
 }
 
@@ -1253,6 +1267,7 @@ const SETTINGS_TABS = [
 
 let settingsTab = "general";
 let settingsFilter = "";
+let resetAllConfirm = false;
 
 /* Shipped values for the fields that offer a per-row "Reset to default".
    Identity and path fields (`hotkey`, `omniget_cli_path`) are deliberately
@@ -1504,7 +1519,10 @@ function renderSettingsTabs() {
     b.append(ico, el("span", "tab-label", tab.label));
     b.onclick = () => {
       settingsTab = tab.id;
-      renderSettings();
+      // A tab change always redraws, even if the hotkey recorder was capturing.
+      if (capturingHotkey) cancelHotkeyCapture();
+      resetAllConfirm = false;
+      renderSettings(true);
     };
     settingsTabsEl.appendChild(b);
   }
@@ -1514,11 +1532,14 @@ function renderSettings(force = false) {
   const active = document.activeElement;
   if (!force && (capturingHotkey || (active && settingsBodyEl.contains(active) && ["INPUT", "SELECT"].includes(active.tagName)))) {
     settingsRenderPending = true;
+    // Keep the edit the user is making. The deferred draw runs on focusout,
+    // and only when focus actually leaves the field being edited.
     return;
   }
   settingsRenderPending = false;
   settingsBodyEl.innerHTML = "";
   hotkeyBtnRef = null;
+  hotkeyWrapRef = null;
   renderSettingsTabs();
 
   if (SETTINGS_ERROR) {
@@ -1730,7 +1751,7 @@ function renderSettings(force = false) {
         maybeRow(
           "Reset All Settings",
           "Restore every option to its default value.",
-          linkButton("Reset…", resetSettings)
+          resetAllControl()
         ),
       ]),
       settingsSectionFiltered("Index", () => [
@@ -1764,7 +1785,7 @@ function renderSettings(force = false) {
         ),
         maybeRow(
           "Check for Updates",
-          "Look for a newer release on GitHub.",
+          "Look for a newer release on GitHub. Sunny also checks once at startup; the result appears here.",
           updateControl()
         ),
       ])
@@ -1849,6 +1870,9 @@ let updateState = "idle"; // idle | checking | available | downloading | uptodat
 let updateInfo = null;
 let updateError = "";
 let updateProgress = 0;
+// One approved silent check per launcher start; the result is shown in About.
+const STARTUP_UPDATE_DELAY_MS = 1200;
+let startupUpdateDone = false;
 
 function updateControl() {
   const wrap = el("div", "update-control");
@@ -1910,6 +1934,16 @@ async function checkForUpdates() {
   renderSettings();
 }
 
+/* Approved single network call at app start. Both windows load this bundle,
+   but only the Settings window owns the About tab, so it performs the check
+   once; the launcher window never spends the call. */
+function startupUpdateCheck() {
+  if (startupUpdateDone || !IS_SETTINGS_WINDOW) return;
+  startupUpdateDone = true;
+  checkForUpdates();
+}
+setTimeout(startupUpdateCheck, STARTUP_UPDATE_DELAY_MS);
+
 /// Pesan error updater cukup teknis; terjemahkan kasus yang paling sering.
 function friendlyUpdateError(err) {
   const raw = String(err || "");
@@ -1947,6 +1981,48 @@ listen("sunny:update-progress", (e) => {
   if (span) span.textContent = `Downloading… ${updateProgress}%`;
 });
 
+/* Two-step affordance: the user must confirm before every setting, including
+   the hotkey and CLI path, is rewritten. */
+function resetAllControl() {
+  const wrap = el("div", "reset-all-control");
+
+  const showConfirm = () => {
+    wrap.innerHTML = "";
+    const warn = el(
+      "div",
+      "reset-warning",
+      "This also restores your hotkey to Alt+Space and clears the OmniGet CLI path. This cannot be undone."
+    );
+    const yes = linkButton("Reset everything", () => {
+      resetAllConfirm = false;
+      resetSettings();
+    });
+    const no = linkButton("Cancel", () => {
+      resetAllConfirm = false;
+      showStart();
+      wrap.querySelector("button")?.focus?.({ preventScroll: true });
+    });
+    yes.dataset.settingsFocus = "Reset All Settings-0";
+    no.dataset.settingsFocus = "Reset All Settings-1";
+    wrap.append(warn, yes, no);
+    yes.focus?.({ preventScroll: true });
+  };
+
+  const showStart = () => {
+    wrap.innerHTML = "";
+    const btn = linkButton("Reset…", () => {
+      resetAllConfirm = true;
+      showConfirm();
+    });
+    btn.dataset.settingsFocus = "Reset All Settings-0";
+    wrap.appendChild(btn);
+  };
+
+  if (resetAllConfirm) showConfirm();
+  else showStart();
+  return wrap;
+}
+
 async function resetSettings() {
   try {
     clearTimeout(saveTimer);
@@ -1971,6 +2047,7 @@ function openSettings() {
   }
   settingsOpen = true;
   capturingHotkey = false;
+  resetAllConfirm = false;
   mode = "apps";
   queryEl.value = "";
   queryEl.blur();
@@ -1989,6 +2066,7 @@ function closeSettings() {
   flushPendingSave();
   settingsOpen = false;
   capturingHotkey = false;
+  resetAllConfirm = false;
   document.body.classList.remove("settings-open");
   settingsEl.hidden = true;
   applyAppearance();
@@ -2535,7 +2613,10 @@ if (!IS_SETTINGS_WINDOW) queryEl.focus();
 
 // Perubahan yang masih menunggu debounce tetap disimpan saat jendela
 // disembunyikan/ditutup — ini penyebab setelan kadang "hilang".
-window.addEventListener("blur", flushPendingSave);
+window.addEventListener("blur", () => {
+  flushPendingSave();
+  if (capturingHotkey) cancelHotkeyCapture();
+});
 window.addEventListener("beforeunload", flushPendingSave);
 
 /* ── Data berubah di background → segarkan ─────────────── */
@@ -2595,12 +2676,20 @@ modeBackEl?.addEventListener("click", backToApps);
 qrCopyEl?.addEventListener("click", copyQr);
 actionsBtnEl?.addEventListener("click", toggleActions);
 document.addEventListener("pointerdown", (e) => {
+  if (capturingHotkey && !isRecorderTarget(e.target)) cancelHotkeyCapture();
   if (actionsOpen && !actionsEl.contains(e.target) && !actionsBtnEl.contains(e.target) && !hintsEl.contains(e.target)) {
     closeActions(false);
   }
 });
-document.addEventListener("focusout", () => {
-  if (settingsRenderPending) setTimeout(() => refreshSettingsView(), 0);
+document.addEventListener("focusout", (e) => {
+  if (capturingHotkey && isRecorderTarget(e?.target)) cancelHotkeyCapture();
+  if (!settingsRenderPending) return;
+  const next = e?.relatedTarget;
+  const stayingInField = next && settingsBodyEl.contains(next) &&
+    ["INPUT", "SELECT"].includes(next.tagName);
+  // A draft in a field stays untouched while focus moves between inputs.
+  // Leaving the body (or reaching a button) is safe to redraw.
+  setTimeout(() => refreshSettingsView(stayingInField ? false : true), 0);
 });
 clipFilterEl.addEventListener("change", () => {
   clipType = clipFilterEl.value;
@@ -2614,8 +2703,9 @@ pauseBtnEl.addEventListener("click", () => {
 });
 
 window.addEventListener("keydown", (e) => {
-  // Sedang merekam hotkey baru → tangkap semua tombol.
-  if (capturingHotkey) {
+  // Recording is scoped to the recorder control; other keys keep their normal
+  // Settings behaviour (search box, buttons, shortcuts).
+  if (capturingHotkey && recorderHasFocus(e)) {
     handleHotkeyCapture(e);
     return;
   }

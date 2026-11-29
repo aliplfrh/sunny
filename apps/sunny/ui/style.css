@@ -1033,6 +1033,19 @@ kbd {
   background: var(--bg-hover);
   border-color: var(--accent-border);
 }
+.reset-all-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  }
+.reset-warning {
+  width: 100%;
+  color: var(--error);
+  font-size: calc(var(--fs) * 0.86);
+  line-height: 1.35;
+  }
+
 .settings-empty .link-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

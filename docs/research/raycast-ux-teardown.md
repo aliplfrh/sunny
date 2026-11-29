@@ -94,11 +94,15 @@ section 0 that Raycast's *root search* additionally gates on Fuse's `threshold`
 and re-orders with the 7-element vector. Treat section 1 as "how a candidate is
 scored", not "how the list is ordered".
 
-### The matcher is near-contiguous, not long-gap fuzzy
+### The matcher bridges gaps of any length
 
-This is the finding that matters most. The dynamic-programming table only
-carries two transitions: stay on the diagonal (consecutive characters), or
-bridge **exactly one** skipped character. There is no long-gap transition.
+**Supersedes an earlier reading of this section.** An earlier version said the
+dynamic-programming table could bridge only one skipped character, so `cpd` and
+`vsc` had "no valid path". That was wrong. Running the verified reference
+(`scripts/raycast-matcher-reference.mjs`) and the captured golden vectors shows a
+running maximum that bridges gaps of any length, charging cost per bridged query
+character rather than per skipped text character. `cpd` and `vsc` both score 8
+and clear the reference `high` gate.
 
 Weights, recovered exactly:
 
@@ -112,25 +116,24 @@ Weights, recovered exactly:
 A word boundary is `\t`, space, `-`, `.`, `/`, `(`, `)`, `[`, `]`, or a
 lowercase/digit followed by an uppercase letter (camelCase).
 
-Because gaps beyond one character cannot be bridged, these are the actual
-outcomes:
+Reference-harness outcomes (score, skipped characters, reference admission):
 
 | Text | Query | Result |
 |---|---|---|
-| `settings` | `set` | 8 |
-| `application` | `app` | 8 |
-| `control panel display` | `cont` | 10 |
-| `text-editor` | `editor` | 14 |
-| `a-p-p` | `app` | 8 (separators are skippable) |
-| `visual studio code` | `code` | 10 |
-| `control panel display` | `cpd` | **no valid path** |
-| `visual studio code` | `vsc` | **no valid path** |
+| `settings` | `set` | 8, cleared `high` |
+| `application` | `app` | 8, cleared `high` |
+| `control panel display` | `cont` | 10, cleared `high` |
+| `text-editor` | `editor` | 13, cleared `high` |
+| `a-p-p` | `app` | 8, cleared `high` (separators are skippable) |
+| `visual studio code` | `code` | 9, cleared `high` |
+| `control panel display` | `cpd` | 8, cleared `high` |
+| `visual studio code` | `vsc` | 8, cleared `high` |
 
-So acronyms like `vsc` do **not** match by fuzzy alignment. Raycast serves them
-through the per-command `keywords` array (302 declarations), which is tried only
-when the title itself does not clear the bar. That is the mechanism behind the
-"precise, not noisy" feel — the launcher is not guessing, it is matching
-contiguous text or an explicitly declared alias.
+Sunny still declares `keywords` aliases (302 in Raycast, explicit lists in
+Sunny), but they are a fallback when the name fails `Tier::High`, not the only
+reason a short acronym can surface an app. Sunny's own `high` tier is stricter
+than the reference for one- to three-character queries; see
+`crates/sun-core/src/match_rank.rs`.
 
 ### Sort order
 
@@ -161,18 +164,18 @@ The query is `trimStart()` → `normalize("NFC")` → `toLowerCase()`, then
 transliterated to ASCII before comparison. Titles are lowercased and cached per
 item.
 
-### What to port to Sunny
+### What Sunny uses now
 
-Sunny ranks with `SkimMatcherV2` and keeps whatever score comes back — no
-admission gate. The highest-value change is not a new library but two rules:
+Sunny no longer ranks with `SkimMatcherV2`. `crates/sun-core/src/search.rs`
+uses `crate::match_rank` with `Tier::High` for root-search admission;
+`crates/sun-core/src/files.rs` uses the same matcher. Sunny's `high` tier is
+stricter than the reference for one- to three-character queries, which is why
+weak scattered matches such as `cfg` and `tti` are dropped.
 
-1. **Near-contiguous matching** (≤1 skipped character) instead of long-gap
-   fuzzy. This alone removes most noise, because a scattered subsequence stops
-   scoring entirely.
-2. **A high-tier admission gate** on the root search, so survivors are few.
-
-Then, in order: per-command `keywords` to recover acronyms, `searchPriority`
-as a tiebreak, and `requiresManualSelection` for risky commands.
+Alongside the matcher, Sunny shipped explicit `keywords` aliases, per-command
+`rootSearch` metadata, `requiresManualSelection`, and the `rank_with_usage`
+tiebreak. `searchPriority` and per-item frecency metadata were not copied; see
+section 7 for the remaining items.
 
 ## 2. Root search is a section engine, not a result list
 
@@ -268,18 +271,19 @@ Implemented in this cycle, in `apps/sunny/ui/main.js` and `crates/sun-core`:
    then score, then launch count. A habit can only reorder an exact tie — it can
    never outrank a better match. `usage_count()` is the only history read.
 6. **Verified matcher.** `crates/sun-core/src/match_rank.rs` is a port of
-   Raycast's matcher, validated against 126 golden vectors generated from the
-   shipped bundle (`scripts/raycast-matcher-reference.mjs`,
-   `crates/sun-core/tests/fixtures/matcher-golden.json`). It is not yet wired
-   into `search_apps`, which still uses `SkimMatcherV2`; adopting it is the next
-   step and is a deliberate, separate change.
+   Raycast's matcher, validated against 126 golden vectors generated by running
+   `scripts/raycast-matcher-reference.mjs`, a transcription of the shipped
+   renderer matcher (`crates/sun-core/tests/fixtures/matcher-golden.json`). It
+   is wired into `search_apps` through `rank_with_usage` with `Tier::High`, and
+   into `files::search`. Sunny's `high` tier is deliberately stricter for
+   one- to three-character queries.
 
 ## 7. What to port next, in order
 
-1. **Adopt the verified matcher in `search_apps`.** `match_rank` is ported and
-   proven but still unused; switching `search_apps` and `files::search` to it is
-   the remaining half of the ranking work, and needs a before/after comparison on
-   a real index.
+1. ~~Adopt the verified matcher in `search_apps`.~~ **Done:** `match_rank` with
+   `Tier::High` is used by `search_apps` and `files::search`. The remaining work
+   is a before/after comparison on a real installed-app index, still unchecked
+   in `docs/ROADMAP.md`.
 2. **`pinned` and `maxItems`** on `rootSearch`, now that sections are contiguous.
 3. **`omitFromFrecencyTracking`** per row, once rows other than apps are tracked.
 4. **Per-command `resetRanking`** action, so a bad habit is fixable.

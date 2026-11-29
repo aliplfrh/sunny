@@ -24,7 +24,7 @@ Research: `docs/research/raycast-ux-teardown.md` (Raycast 2.14.0, read-only).
       of Results.
 - [x] **`requiresManualSelection`.** Video Download refuses Enter until the user
       moves the highlight; the row is visibly marked and the status line says what
-      to press. Clicks and the Actions menu still count as explicit.
+      to press. A click on the row still counts as explicit.
 - [x] **Usage tiebreak.** `rank_with_usage` orders name match → score → launch
       count → name → path. A habit can only reorder an exact tie.
 - [x] **Settings UX:** section-name matching in the settings filter, a per-row
@@ -44,9 +44,11 @@ Research: `docs/research/raycast-ux-teardown.md` (Raycast 2.14.0, read-only).
       thread with a 120-second deadline.
 - [x] A panicking background command now returns an error instead of a lost reply, and
       the setup control unlocks itself if a response never arrives.
-- [x] Live verification of the real path: 26.4 MB official package, SHA-256 match,
-      extraction and install in 19.6 s (`cargo test -p sunny --offline live_package --
-      --ignored`).
+- [x] Live verification of the real path with the earlier v1.0.0 package: SHA-256
+      match, extraction and install in 19.6 s (`cargo test -p sunny --offline
+      live_package -- --ignored`). The pin now targets v1.0.2: its 39,824,743-byte
+      package and SHA-256 were confirmed by a direct download on 2026-11-29, but
+      extraction/install timing has not been re-measured for v1.0.2.
 - [ ] First real video download through the installed CLI, including its one-time
       yt-dlp/FFmpeg/JS-runtime provisioning.
 
@@ -60,8 +62,10 @@ Research: `docs/research/raycast-ux-teardown.md` (Raycast 2.14.0, read-only).
       Additional engines are prepared by OmniGet when first needed, not silently at startup.
 - [x] Keep one download alive while returning to search or hiding Sunny; restore its
       state on re-entry. No hotkey changes, remote UI, MCP runtime, or automatic install.
-- [x] Managed CLI setup verified live in v1.1.1: 26.4 MB official package, SHA-256
-      match, extraction and install in 19.6 s.
+- [x] Managed CLI setup verified live in v1.1.1 with the earlier v1.0.0 package:
+      SHA-256 match and extraction/install in 19.6 s. The pin is now v1.0.2
+      (39,824,743 bytes), with SHA-256 confirmed by a direct download; the v1.0.2
+      install was not timed.
 - [ ] First real media download through the installed CLI, including OmniGet's one-time
       yt-dlp/FFmpeg/JS-runtime provisioning.
 
@@ -184,10 +188,10 @@ These are core microbenchmarks, not installed-app typing/opening latency measure
         "System", "Expanded") so a row can be read without touching the control
   - [x] Reliable persistence: single-instance guard (no competing writers) and pending-save flush
         when the panel closes or the window hides
-- [x] **Auto-update** — signed NSIS updater artifacts published by GitHub Actions
+- [x] **Auto-update** — signed NSIS updater artifacts published locally with `scripts/release.ps1` and `gh release create --latest`
   - [x] `latest.json` manifest at `releases/latest/download/latest.json`
   - [x] In-app check, download with progress, install and relaunch
-  - [x] Release workflow (`.github/workflows/release.yml`) triggered by a `v*` tag
+  - [x] Published from the maintainer's machine; `.github/workflows/release.yml` exists but every observed run failed, so it does not publish. This section's CI note attributes the failure to an account billing issue.
 - [x] **Root file search** — files appear directly in the main search field
       (`include_files`, `file_results`), no need to open the "Search Files" command
 - [x] Root search groups **Results** above **Files**, omits empty groups, and honors a zero file limit

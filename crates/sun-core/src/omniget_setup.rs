@@ -11,8 +11,8 @@ use std::{
 /// Pinned Windows x64 archive and digest published on getomniget.com/download.
 /// Updating this pair requires reviewing the upstream CLI contract again.
 pub const PACKAGE_URL: &str =
-    "https://getomniget.com/dl/v1.0.0/omniget-cli-1.0.0-x86_64-pc-windows-msvc.zip";
-pub const PACKAGE_SHA256: &str = "06bd1f02c8492cbee718fc113f9838b83a866fbfb419d712b30001d9acbe11b0";
+    "https://getomniget.com/dl/v1.0.2/omniget-cli-1.0.2-x86_64-pc-windows-msvc.zip";
+pub const PACKAGE_SHA256: &str = "e6757ba744692d2fd9ac17e3fb7680fe89a5df5c665cbfd5d2799f49c7f278ab";
 pub const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_CLI_BYTES: u64 = 256 * 1024 * 1024;
 static NEXT_STAGING_FILE: AtomicU64 = AtomicU64::new(0);
@@ -120,11 +120,20 @@ mod tests {
 
     #[test]
     fn package_redirects_are_limited_to_trusted_https_hosts() {
+        assert_eq!(
+            PACKAGE_URL,
+            "https://getomniget.com/dl/v1.0.2/omniget-cli-1.0.2-x86_64-pc-windows-msvc.zip"
+        );
+        assert_eq!(
+            PACKAGE_SHA256,
+            "e6757ba744692d2fd9ac17e3fb7680fe89a5df5c665cbfd5d2799f49c7f278ab"
+        );
         assert!(allowed_package_url(&url::Url::parse(PACKAGE_URL).unwrap()));
         assert!(allowed_package_url(
             &url::Url::parse("https://release-assets.githubusercontent.com/file").unwrap()
         ));
         assert_eq!(PACKAGE_SHA256.len(), 64);
+        assert!(PACKAGE_SHA256.chars().all(|c| c.is_ascii_hexdigit()));
         for value in [
             "http://getomniget.com/file",
             "https://getomniget.com.evil.test/file",

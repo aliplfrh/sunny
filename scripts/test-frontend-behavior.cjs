@@ -1366,6 +1366,104 @@ test("Esc in the search box clears the filter before it closes the window", asyn
   assert.equal(f.run("settingsOpen"), false);
 });
 
+test("hotkey recording is scoped to the recorder and cancels on blur, focusout and outside click", async () => {
+  const f = await fixture({ settingsWindow: true });
+  f.run('settingsTab = "general"; renderSettings(true);');
+  await f.settle();
+  const rec = f.nodes.settingsBody.querySelectorAll(".hotkey-btn")[0];
+  assert.ok(rec);
+
+  // Clicking Record starts capture only on that control.
+  rec.onclick();
+  assert.equal(f.run("capturingHotkey"), true);
+  f.context.document.activeElement = rec;
+  f.calls.length = 0;
+  // A key aimed at the search box is never treated as the new hotkey.
+  await f.key("v", { ctrlKey: true, target: f.nodes.settingsSearch });
+  assert.equal(f.calls.filter((c) => c.command === "settings_update").length, 0);
+
+  // Leaving the recorder by focusout cancels without saving.
+  f.dispatch("focusout", { target: rec });
+  assert.equal(f.run("capturingHotkey"), false);
+
+  // Outside click and window blur also cancel.
+  rec.onclick();
+  f.dispatch("pointerdown", { target: f.nodes.settingsSearch });
+  assert.equal(f.run("capturingHotkey"), false);
+  rec.onclick();
+  f.dispatch("blur");
+  assert.equal(f.run("capturingHotkey"), false);
+});
+
+test("a tab click redraws the panel even while the recorder is capturing", async () => {
+  const f = await fixture({ settingsWindow: true });
+  f.run('settingsTab = "general"; renderSettings(true);');
+  await f.settle();
+  f.nodes.settingsBody.querySelectorAll(".hotkey-btn")[0].onclick();
+  assert.equal(f.run("capturingHotkey"), true);
+  const keyboardTab = f.nodes.settingsTabs.querySelectorAll(".settings-tab")[3];
+  keyboardTab.onclick();
+  assert.equal(f.run("settingsTab"), "keyboard");
+  assert.equal(f.run("capturingHotkey"), false);
+  assert.deepEqual(f.nodes.settingsBody.querySelectorAll("h3").map((n) => n.textContent), ["Navigation"]);
+});
+
+test("an external change is redrawn when focus leaves an input for a non-input", async () => {
+  const f = await fixture({ settingsWindow: true });
+  f.run('settingsTab = "launcher"; renderSettings(true);');
+  await f.settle();
+  const slider = settingRow(f, "Opacity").children[1].querySelector("input");
+  f.context.document.activeElement = slider;
+  f.events["sunny:settings-updated"]({ payload: { ...JSON.parse(f.run("JSON.stringify(SETTINGS)")), opacity: 33 } });
+  await f.settle();
+  assert.equal(f.run("settingsRenderPending"), true);
+  assert.equal(settingRow(f, "Opacity").children[1].querySelector("input").value, "100");
+  const button = settingRow(f, "Blur UI").children[1].querySelector("button");
+  f.dispatch("focusout", { target: slider, relatedTarget: button });
+  await f.runTimers(0);
+  assert.equal(f.run("settingsRenderPending"), false);
+  assert.equal(settingRow(f, "Opacity").children[1].querySelector("input").value, "33");
+});
+
+test("Reset All asks for confirmation before it rewrites any setting", async () => {
+  const f = await fixture({ settingsWindow: true, responses: {
+    settings_update: ({ settings }) => settings,
+    settings_reset: ({ settings }) => settings,
+  } });
+  f.run('settingsTab = "advanced"; renderSettings(true);');
+  await f.settle();
+  const row = settingRow(f, "Reset All Settings");
+  const start = row.children[1].querySelector("button");
+  assert.equal(start.textContent, "Reset…");
+  f.calls.length = 0;
+  start.click();
+  await f.settle();
+  assert.equal(f.calls.some((c) => c.command === "settings_reset"), false, "no reset on the first click");
+  const warning = row.children[1].querySelector(".reset-warning");
+  assert.match(warning.textContent, /Alt\+Space/);
+  assert.match(warning.textContent, /OmniGet CLI path/);
+  const buttons = row.children[1].querySelectorAll("button");
+  assert.ok(buttons.some((b) => b.textContent === "Cancel"));
+  const yes = buttons.find((b) => b.textContent === "Reset everything");
+  await yes.click();
+  await f.settle();
+  assert.equal(f.calls.filter((c) => c.command === "settings_reset").length, 1);
+});
+
+test("one silent startup update check reports its result in About", async () => {
+  const f = await fixture({ settingsWindow: true, responses: {
+    update_check: () => ({ version: "9.9.9" }),
+  } });
+  f.calls.length = 0;
+  await f.runTimers(1200);
+  assert.equal(f.calls.filter((c) => c.command === "update_check").length, 1);
+  await f.runTimers(1200);
+  assert.equal(f.calls.filter((c) => c.command === "update_check").length, 1, "only once per launch");
+  f.run('settingsTab = "about"; renderSettings(true);');
+  await f.settle();
+  assert.ok(f.nodes.settingsBody.querySelectorAll(".value").some((n) => n.textContent === "v9.9.9 available"));
+});
+
 test("theme, window mode and toggles print their current value inline", async () => {
   const f = await fixture({ settingsWindow: true, settings: {
     theme: "light", window_mode: "compact", include_files: false, blur_ui: true, show_footer: false,

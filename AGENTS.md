@@ -45,7 +45,8 @@ apps/sunny/                 Tauri application
     style.css               All styling, theme variables
     main.js                 All UI logic, serves both windows
 crates/sun-core/            Pure Rust logic, no Tauri, no Windows APIs
-  src/search.rs             Fuzzy ranking (SkimMatcherV2)
+  src/search.rs             App admission and ordering (match_rank, Tier::High)
+  src/match_rank.rs         Raycast matcher port + admission tiers
   src/apps.rs               Start Menu .lnk scan + icon cache
   src/files.rs              File index + fuzzy file search
   src/clipboard.rs          Clipboard history store

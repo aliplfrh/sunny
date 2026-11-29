@@ -3,6 +3,8 @@
 # Usage (from the repo root, PowerShell):
 #   powershell -File scripts/release.ps1
 #   powershell -File scripts/release.ps1 -Tag v1.0.2.1
+#   powershell -File scripts/release.ps1 -CheckGuardOnly -Tag v2.0.0
+#   powershell -File scripts/release.ps1 -VerifyOnly -Tag v2.0.0
 #
 # Requires the updater private key at %USERPROFILE%\.tauri\sunny.key
 # (or set TAURI_SIGNING_PRIVATE_KEY yourself). The public half of that key
@@ -10,7 +12,11 @@
 
 param(
     [ValidatePattern('^v[0-9]+(?:\.[0-9]+){2,3}(?:-[0-9A-Za-z.-]+)?$')]
-    [string]$Tag
+    [string]$Tag,
+    # Read-only preflight: check tree, HEAD and tag without building.
+    [switch]$CheckGuardOnly,
+    # Read-only post-publish check: re-read the served manifest and its assets.
+    [switch]$VerifyOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,6 +26,106 @@ $confPath = Join-Path $root "apps\sunny\src-tauri\tauri.conf.json"
 $conf = Get-Content $confPath -Raw | ConvertFrom-Json
 $version = $conf.version
 if (-not $Tag) { $Tag = "v$version" }
+
+function Get-GitText {
+    param([string[]]$Arguments)
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & git -C $root @Arguments 2>&1 | ForEach-Object { $_.ToString() }
+        $code = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previous
+    }
+    if ($code -ne 0) {
+        throw "git $($Arguments -join ' ') failed (exit $code): $($output -join ' ')"
+    }
+    return $output
+}
+
+function Assert-ReadyToRelease {
+    $dirty = @(Get-GitText -Arguments @("status", "--porcelain"))
+    if ($dirty.Count -gt 0) {
+        throw "Refusing to build: the working tree is dirty. Commit or stash first.`n$($dirty -join "`n")"
+    }
+    $head = ((Get-GitText -Arguments @("rev-parse", "HEAD")) -join "").Trim()
+    $tagCommit = ((Get-GitText -Arguments @("rev-parse", "$Tag^{commit}")) -join "").Trim()
+    if ($tagCommit -ne $head) {
+        throw "Refusing to build: $Tag points at $tagCommit but HEAD is $head. Check out the tagged commit, or tag it first."
+    }
+    Write-Host "==> Guard OK: clean tree, HEAD equals $Tag ($head)" -ForegroundColor Green
+}
+
+function ConvertTo-ResponseText {
+    param($Content)
+    if ($Content -is [byte[]]) {
+        return [Text.Encoding]::UTF8.GetString($Content)
+    }
+    return [string]$Content
+}
+
+function Test-PublishedRelease {
+    param([string]$ExpectedVersion, [string]$ExpectedTag)
+
+    $manifestUrl = "https://github.com/aliplfrh/sunny/releases/latest/download/latest.json"
+    try {
+        $response = Invoke-WebRequest -Uri $manifestUrl -UseBasicParsing -MaximumRedirection 5 -TimeoutSec 30
+    }
+    catch {
+        throw "Could not fetch $manifestUrl : $($_.Exception.Message)"
+    }
+    if ($response.StatusCode -ne 200) {
+        throw "Updater endpoint returned HTTP $($response.StatusCode)."
+    }
+    try {
+        $manifest = (ConvertTo-ResponseText $response.Content) | ConvertFrom-Json
+    }
+    catch {
+        throw "Manifest is not valid JSON (a UTF-8 BOM will do this): $($_.Exception.Message)"
+    }
+    if ($manifest.version -ne $ExpectedVersion) {
+        throw "Published version is '$($manifest.version)', expected '$ExpectedVersion'."
+    }
+
+    $platform = $manifest.platforms.'windows-x86_64'
+    if (-not $platform -or -not $platform.url -or -not $platform.signature) {
+        throw "Manifest has no windows-x86_64 URL and signature."
+    }
+    $installerUrl = [string]$platform.url
+    if ($installerUrl -notlike "https://github.com/aliplfrh/sunny/releases/download/$ExpectedTag/*") {
+        throw "Installer URL '$installerUrl' is not under release $ExpectedTag."
+    }
+    try {
+        $headResponse = Invoke-WebRequest -Uri $installerUrl -Method Head -UseBasicParsing -MaximumRedirection 5 -TimeoutSec 30
+    }
+    catch {
+        throw "Installer URL did not respond: $($_.Exception.Message)"
+    }
+    if ($headResponse.StatusCode -ne 200) {
+        throw "Installer URL returned HTTP $($headResponse.StatusCode)."
+    }
+
+    try {
+        $sigResponse = Invoke-WebRequest -Uri "$installerUrl.sig" -UseBasicParsing -MaximumRedirection 5 -TimeoutSec 30
+    }
+    catch {
+        throw "Could not fetch the published .sig asset: $($_.Exception.Message)"
+    }
+    $publishedSignature = (ConvertTo-ResponseText $sigResponse.Content).Trim()
+    if ($publishedSignature -ne ([string]$platform.signature).Trim()) {
+        throw "latest.json signature does not match the published .sig asset."
+    }
+
+    Write-Host "==> Verified published release $ExpectedTag : version $($manifest.version), installer reachable, signature matches." -ForegroundColor Green
+}
+
+if ($VerifyOnly) {
+    Test-PublishedRelease -ExpectedVersion $version -ExpectedTag $Tag
+    return
+}
+
+Assert-ReadyToRelease
 
 # Build metadata is descriptive, never the source of the executable's SemVer.
 # The UI validates it against the running package version before showing the label.
@@ -79,4 +185,6 @@ Write-Host "Signature : $($sig.FullName)" -ForegroundColor Green
 Write-Host "Manifest  : $latestPath" -ForegroundColor Green
 Write-Host ""
 Write-Host "Publish with:" -ForegroundColor Cyan
-Write-Host "  gh release create $tag `"$($setup.FullName)`" `"$($sig.FullName)`" latest.json --title `"Sunny $tag`" --latest"
+Write-Host "  gh release create $tag `"$($setup.FullName)`" `"$($sig.FullName)`" latest.json --title `"Sunny $tag`" --latest --verify-tag"
+Write-Host "After publishing, verify the served release with:"
+Write-Host "  powershell -File scripts/release.ps1 -VerifyOnly -Tag $tag"

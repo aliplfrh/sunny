@@ -29,10 +29,12 @@ Settings download/setup option and pushing the integration to GitHub.
 ## User-requested Settings setup
 
 - **General → OmniGet Download & Setup → Download OmniGet CLI** downloads the
-  official Windows x64 v1.0.0 ZIP from `getomniget.com`, verifies its published
-  SHA-256, and extracts only `omniget-cli.exe` into
+  pinned official Windows x64 v1.0.2 ZIP from `getomniget.com`, verifies its
+  published SHA-256, and extracts only `omniget-cli.exe` into
   `%LOCALAPPDATA%\Sunny\tools\omniget`. MCP, gateway and worker executables in the
   archive are not installed. No installer or downloaded executable is run by setup.
+  Pin: `https://getomniget.com/dl/v1.0.2/omniget-cli-1.0.2-x86_64-pc-windows-msvc.zip`,
+  SHA-256 `e6757ba744692d2fd9ac17e3fb7680fe89a5df5c665cbfd5d2799f49c7f278ab`.
 - The URL/hash are pinned in `sun-core::omniget_setup`, not selected from arbitrary
   web content. HTTPS, bounded redirects, a 64 MB package limit, a 256 MB extracted
   CLI limit, traversal/symlink/duplicate protection, and atomic replacement apply.
@@ -49,7 +51,7 @@ Settings download/setup option and pushing the integration to GitHub.
 - **Check requirements** only checks local file presence in common locations; it
   does not execute programs or contact the network, and may not see custom OmniGet
   overrides. Missing yt-dlp, FFmpeg/FFprobe and a JS runtime are reported separately
-  from CLI availability. Upstream v1.0.0's engine provisioning can download these
+  from CLI availability. Upstream v1.0.2's engine provisioning can download these
   on the first user-requested video download. The UI warns that first use takes longer;
   CLI presence is not a guarantee that all sites, codecs or logins will work.
 - The full OmniGet desktop app is optional. Users may still provide their own CLI.
