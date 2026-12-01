@@ -1,23 +1,4 @@
-//! Raycast's fuzzy matcher, ported for Sunny's root search.
-//!
-//! Behaviour was recovered from Raycast 2.14.0's shipped renderer and captured
-//! as 126 golden vectors by `scripts/raycast-matcher-reference.mjs` (a
-//! statement-for-statement transcription of the original `Kf`/`Gf`/`qf`).
-//! The tests below replay those vectors, so this module is verified against the
-//! real implementation rather than against my reading of it.
-//!
-//! Three properties of the original are deliberate and surprising:
-//!
-//! * A gap of **any** length can be bridged, but the cost is charged once per
-//!   bridged query character, not per skipped text character. `vsc` therefore
-//!   does match `Visual Studio Code`.
-//! * The `FIRST` weight applies only when the first query character lands at
-//!   text index 0. A match starting mid-word uses the boundary/default weight.
-//! * Newline is a limiter; a non-breaking space is not.
-
-/// Sentinel for "no path here". Matches the original's `-(2**53-1)`.
 const NEG_INF: i64 = -9_007_199_254_740_991;
-/// Sentinel for an exact match, matching the original's `2**53-1`.
 const POS_INF: i64 = 9_007_199_254_740_991;
 
 const FIRST: i64 = 4;
@@ -25,33 +6,23 @@ const WORD_BEGINNING: i64 = 3;
 const DEFAULT: i64 = 2;
 const LIMITER: i64 = 1;
 
-/// Characters that end a word, exactly as in the original byte table.
 const LIMITERS: [char; 10] = ['\t', '\n', ' ', '-', '.', '/', '(', ')', '[', ']'];
 
-/// How strict admission must be before a candidate is allowed to appear.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tier {
-    /// Any match is accepted.
     Low,
-    /// Weak matches must beat a length-scaled floor.
     Medium,
-    /// Root search: weak matches are dropped, not ranked last.
     High,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Match {
-    /// The whole text equals the query.
     Exact,
-    /// No path through the text.
     Unmatched,
-    /// A real score. `score` may be [`NEG_INF`] for an empty query, which the
-    /// original also reports as a score rather than as a non-match.
     Scored { score: i64, skipped: i64 },
 }
 
 impl Match {
-    /// Sort key: exact first, unmatched last.
     pub fn rank(self) -> i64 {
         match self {
             Match::Unmatched => NEG_INF,
@@ -60,10 +31,6 @@ impl Match {
         }
     }
 
-    /// Whether this match clears `tier` for a query of `query_len` characters.
-    ///
-    /// `query_len` counts meaningful characters (separators excluded), which is
-    /// what the original thresholds scale against.
     pub fn admits(self, tier: Tier, query_len: i64) -> bool {
         match (self, tier) {
             (Match::Unmatched, _) => false,
@@ -73,24 +40,8 @@ impl Match {
                 score as f64 >= 1.5 * (query_len - skipped - 2) as f64 + 4.0
             }
             (Match::Scored { score, skipped }, Tier::High) => {
-                // A one- or two-character query says almost nothing, and a
-                // three-character one is usually an acronym. Without a stricter
-                // rule here, `vsc` matches "VLC media player - reset preferences
-                // and cache files" because v, s and c happen to sit at three
-                // word starts. Require those short queries to be as good as a
-                // contiguous run at a word start: 4 + 2*(n-1). Acronyms are
-                // served by declared keywords instead, which is the whole point
-                // of having them.
                 let meaningful = query_len - skipped;
                 if meaningful < 4 {
-                    // A one- or two-character query says almost nothing, and a
-                    // three-character one is usually an acronym. Require those
-                    // short queries to start a word: the 4-point first-character
-                    // bonus, or a 3-point word-boundary bonus. Without this,
-                    // `vsc` matches "VLC media player - reset preferences and
-                    // cache files" because v, s and c each sit at a word start.
-                    // A two-letter query keeps a small allowance so `ex` still
-                    // finds Excel and `ph` still finds Photos.
                     if meaningful >= 3 {
                         return score >= 4 + 2 * (meaningful - 1);
                     }
@@ -102,15 +53,10 @@ impl Match {
     }
 }
 
-/// Score `text` against `query`. Callers lowercase both; non-ASCII input is
-/// rejected rather than transliterated, because Sunny's query is already ASCII.
 pub fn score(text: &str, query: &str) -> Match {
     if !text.is_ascii() || !query.is_ascii() {
         return Match::Unmatched;
     }
-    // Boundaries are detected on the ORIGINAL casing (`TextEditor` has one before
-    // `E`), while comparison happens on the lowercased bytes. Both have the same
-    // length for ASCII, so indices line up.
     let boundaries = word_boundaries(text);
     let text = text.to_ascii_lowercase();
     let query = query.to_ascii_lowercase();
@@ -131,7 +77,6 @@ pub fn score(text: &str, query: &str) -> Match {
         return Match::Unmatched;
     }
 
-    // Cheap greedy pre-pass: only ever rejects, never accepts.
     if meaningful > 2 {
         let mut position = 0usize;
         for &byte in query {
@@ -157,8 +102,6 @@ pub fn score(text: &str, query: &str) -> Match {
     }
 
     let mut table = vec![NEG_INF; 2 * width];
-    // The original tracks a signed row counter; a skipped limiter row decrements
-    // it so the next row reuses the same slot.
     let mut rows: i64 = -1;
     let mut last_match: i64 = -1;
     let mut skipped = 0i64;
@@ -170,8 +113,6 @@ pub fn score(text: &str, query: &str) -> Match {
         let budget = meaningful - 1 - matched_rows;
         let start = last_match + 1;
         let end = width as i64 - budget;
-        // Running max of the previous row two columns back: this is what lets a
-        // gap of any length be bridged for a single penalty.
         let mut bridge = NEG_INF;
         let mut first_hit: i64 = -1;
         let base = row_base(rows, width);
@@ -234,7 +175,6 @@ pub fn score(text: &str, query: &str) -> Match {
             matched_rows += 1;
         } else if query_limiter {
             skipped += 1;
-            // Drop this row so it never becomes a predecessor.
             if row + 1 < query.len() {
                 rows -= 1;
             }
@@ -259,7 +199,6 @@ pub fn score(text: &str, query: &str) -> Match {
     }
 }
 
-/// Best of the text and any keyword that is not the text itself.
 pub fn score_with_keywords(text: &str, keywords: &[&str], query: &str) -> Match {
     let mut best = score(text, query);
     let normalized = text.to_ascii_lowercase();
@@ -275,7 +214,6 @@ pub fn score_with_keywords(text: &str, keywords: &[&str], query: &str) -> Match 
     best
 }
 
-/// `(rows % 2) * width`, matching the original's signed modulo.
 fn row_base(rows: i64, width: usize) -> i64 {
     if rows < 0 {
         return -1;
@@ -309,9 +247,6 @@ fn weight_at(text: &[u8], boundaries: &[bool], index: usize) -> i64 {
     DEFAULT
 }
 
-/// camelCase boundaries, computed on the ORIGINAL casing: `TextEditor` gets a
-/// boundary before `E`. Raycast derives these before lowercasing, and for ASCII
-/// the byte indices still line up afterwards.
 fn word_boundaries(text: &str) -> Vec<bool> {
     let bytes = text.as_bytes();
     let mut boundaries = vec![false; bytes.len()];
@@ -331,8 +266,6 @@ fn word_boundaries(text: &str) -> Vec<bool> {
 mod tests {
     use super::*;
 
-    /// Replays the vectors captured from Raycast itself. This is the test that
-    /// makes the port trustworthy; hand-written expectations are not enough.
     #[test]
     fn matches_every_vector_captured_from_raycast() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -352,9 +285,6 @@ mod tests {
         for case in cases {
             let text = case["text"].as_str().expect("text");
             let query = case["query"].as_str().expect("query");
-            // Sunny's launcher query is ASCII by construction and non-ASCII text
-            // is rejected rather than transliterated, so Unicode vectors are out
-            // of scope by design. Count them so the skip stays visible.
             if !text.is_ascii() || !query.is_ascii() {
                 skipped_non_ascii += 1;
                 continue;
@@ -383,10 +313,6 @@ mod tests {
                         ("high", Tier::High),
                     ] {
                         let expected = case[field].as_bool().expect(field);
-                        // `high` is intentionally stricter than Raycast's own
-                        // threshold for 1-3 character queries; those vectors are
-                        // covered by `short_queries_need_a_contiguous_match`
-                        // instead of by the captured corpus.
                         if field == "high" && len < 4 {
                             continue;
                         }
@@ -406,7 +332,6 @@ mod tests {
 
     #[test]
     fn an_empty_query_scores_below_every_real_match() {
-        // The original reports a score, not a non-match, so `Low` accepts it.
         let empty = score("settings", "");
         assert_eq!(
             empty,
@@ -427,9 +352,6 @@ mod tests {
 
     #[test]
     fn short_queries_need_a_contiguous_match_at_a_word_start() {
-        // Regression from a live run: "vsc" matched "VLC media player - reset
-        // preferences and cache files" because v, s and c each sat at a word
-        // start. Short acronyms must come from keywords, not alignment.
         let scattered = score(
             "VLC media player - reset preferences and cache files",
             "vsc",
@@ -438,11 +360,9 @@ mod tests {
             !scattered.admits(Tier::High, 3),
             "a scattered 3-letter match is not a root-search hit: {scattered:?}"
         );
-        // A contiguous prefix still works, and so does a real word start.
         assert!(score("Settings", "set").admits(Tier::High, 3));
         assert!(score("Visual Studio Code", "vis").admits(Tier::High, 3));
         assert!(score("Visual Studio Code", "vsc").admits(Tier::Low, 3));
-        // Longer queries keep Raycast's own threshold.
         assert!(score("control panel display", "cont").admits(Tier::High, 4));
     }
 
@@ -450,7 +370,6 @@ mod tests {
     fn keywords_only_help_when_the_title_is_weaker() {
         let via_keyword = score_with_keywords("Visual Studio Code", &["vsc", "editor"], "vsc");
         assert!(via_keyword.rank() > score("Visual Studio Code", "vsc").rank() - 1);
-        // A keyword identical to the title must not be scored twice.
         assert_eq!(
             score_with_keywords("Notes", &["notes"], "notes"),
             Match::Exact

@@ -1,14 +1,3 @@
-//! Indeks & pencarian file (Fase 2) — pengganti "Search Files" ala Raycast.
-//!
-//! Strategi MVP: indeks nama file dari folder pengguna (Desktop, Documents,
-//! Downloads, Pictures, Music, Videos, dan home) dibangun di background,
-//! lalu dicari dengan fuzzy matcher yang sama seperti aplikasi
-//! ([`crate::match_rank`], port matcher Raycast).
-//!
-//! Tidak ada driver/USN journal — cukup `fs::read_dir` rekursif dengan batas
-//! kedalaman, jumlah entri, dan daftar folder yang dilewati (AppData,
-//! node_modules, .git, target, dsb) agar tetap ringan.
-
 use crate::match_rank::{self, Tier};
 use crate::search::write_searchable;
 use serde::Serialize;
@@ -16,7 +5,6 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Batas atas entri indeks (RAM ±10–15 MB pada batas ini).
 pub const MAX_FILES: usize = 60_000;
 const MAX_DEPTH: usize = 14;
 
@@ -36,12 +24,10 @@ pub struct RankedFile {
 #[derive(Debug, Clone, Serialize)]
 pub struct FileSearchResult {
     pub items: Vec<RankedFile>,
-    /// Indeks selesai dibangun?
     pub ready: bool,
     pub total: usize,
 }
 
-/// Folder yang tidak perlu diindeks (nama komponen path, case-insensitive).
 fn skip_dir(name: &str) -> bool {
     if name.starts_with('.') {
         return true;
@@ -87,8 +73,6 @@ fn skip_file(name: &str) -> bool {
     )
 }
 
-/// Kumpulan root awal. Folder known-user yang berada di dalam home tidak
-/// diduplikasi — home sudah mencakup semuanya.
 pub fn roots() -> Vec<PathBuf> {
     let home = dirs::home_dir();
     let mut out: Vec<PathBuf> = Vec::new();
@@ -115,7 +99,6 @@ pub fn roots() -> Vec<PathBuf> {
     out
 }
 
-/// Bangun indeks file (blocking; panggil dari thread background).
 pub fn build_index() -> Vec<FileEntry> {
     let mut out = Vec::with_capacity(MAX_FILES.min(20_000));
     let mut visited_dirs: HashSet<String> = HashSet::new();
@@ -181,12 +164,6 @@ fn walk(
     }
 }
 
-/// Cari file/folder berdasarkan nama (fallback ke path) — hasil terbaik dulu.
-///
-/// Urutannya: kecocokan nama selalu di atas kecocokan path, lalu skor matcher.
-/// A file only belongs in the root search when its name is really about the
-/// query: the query must appear as a word start inside the name, or as a
-/// contiguous run. Subsequence-only hits are left to Files mode.
 fn names_the_query(name: &str, needle: &str) -> bool {
     let mut folded = String::with_capacity(name.len());
     write_searchable(name, &mut folded);
@@ -198,7 +175,6 @@ fn names_the_query(name: &str, needle: &str) -> bool {
     if folded.contains(&needle) {
         return true;
     }
-    // Word start: the query begins a token after a separator or a camel hump.
     let bytes = folded.as_bytes();
     let mut from = 0;
     while let Some(offset) = folded[from..].find(&needle) {
@@ -216,36 +192,21 @@ fn names_the_query(name: &str, needle: &str) -> bool {
     false
 }
 
-/// Keduanya harus lolos [`Tier::High`], jadi kecocokan lemah dibuang alih-alih
-/// ditampilkan paling bawah.
-///
-/// Optimasi: pencocokan path lengkap hanya dijalankan bila hasil nama masih
-/// sedikit. Untuk kueri pendek yang umum (mis. "doc"), pass kedua dilewati
-/// sehingga 60 ribu entri tetap responsif.
 pub fn search(index: &[FileEntry], query: &str, limit: usize) -> Vec<RankedFile> {
     let q = query.trim();
     if q.is_empty() {
         return Vec::new();
     }
-    // Satu buffer dipakai ulang: pass path menyentuh puluhan ribu entri, jadi
-    // alokasi per entri tidak boleh terjadi.
     let mut needle = String::with_capacity(q.len());
     write_searchable(q, &mut needle);
     let query_len = needle.chars().count() as i64;
     let mut buffer = String::with_capacity(260);
-    // (indeks, skor, cocok-di-nama?) — hasil nama selalu di atas fallback path.
     let mut scored: Vec<(usize, i64, bool)> = Vec::new();
     let mut name_hit = vec![false; index.len()];
 
     for (i, item) in index.iter().enumerate() {
-        // Nama file lebih relevan daripada path lengkap.
         write_searchable(&item.name, &mut buffer);
         let matched = match_rank::score(&buffer, &needle);
-        // Berkas hasil pencarian root harus benar-benar dinamai kueri, bukan
-        // sekadar memuat hurufnya berurutan. Tanpa ini "cfg" menemukan
-        // "closedFolderGroup.svg" dan "vsc" menemukan "vicinae-store-view.cpp",
-        // sehingga hasil aplikasi tenggelam. Pencarian di mode Files tetap
-        // memakai ambang yang lebih longgar karena di sana file memang targetnya.
         if matched.admits(Tier::High, query_len) && names_the_query(&item.name, &needle) {
             name_hit[i] = true;
             scored.push((i, matched.rank(), true));
@@ -254,10 +215,6 @@ pub fn search(index: &[FileEntry], query: &str, limit: usize) -> Vec<RankedFile>
 
     let path_query = q.contains('\\') || q.contains('/');
     if path_query || scored.len() < limit {
-        // Satu komponen path pada satu waktu. Menilai path utuh membuat "cfg"
-        // cocok dengan "C:\...\Comparison of ...\growth...pdf" karena hurufnya
-        // tersebar di tiga nama folder berbeda; pengguna yang mengetik "cfg"
-        // ingin folder/berkas bernama cfg*, bukan path acak.
         for (i, item) in index.iter().enumerate() {
             if name_hit[i] {
                 continue;
@@ -331,21 +288,18 @@ mod tests {
 
     #[test]
     fn falls_back_to_path() {
-        // "code" tidak ada di nama file, jadi hasilnya dari pencocokan path.
         let hits = search(&sample(), "code", 10);
         assert!(hits.iter().any(|h| h.item.name == "sunny.rs"));
     }
 
     #[test]
     fn name_hits_sort_above_path_hits() {
-        // "doc" cocok di nama Documents dan di path notes.txt (folder induknya).
         let index = vec![
             entry("notes.txt", r"C:\Users\me\Documents\notes.txt", false),
             entry("Documents", r"C:\Users\me\Documents", true),
         ];
         let hits = search(&index, "doc", 10);
         assert_eq!(hits.len(), 2);
-        // Hasil nama selalu di atas fallback path, walau skornya lebih rendah.
         assert_eq!(hits[0].item.name, "Documents");
         assert_eq!(hits[1].item.name, "notes.txt");
     }
@@ -363,8 +317,6 @@ mod tests {
 
     #[test]
     fn weak_matches_are_dropped_instead_of_ranked_last() {
-        // "s" di tengah kata bukan awal kata: matcher menolaknya di Tier::High,
-        // jadi "notes.txt" tidak lagi muncul sebagai hasil terakhir.
         let hits = search(&sample(), "s", 10);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].item.name, "sunny.rs");
@@ -377,7 +329,6 @@ mod tests {
             r"C:\Users\me\Documents\Projects\alpha\main.rs",
             false,
         )];
-        // Pemisah `\` diperlakukan seperti `/`, jadi nama folder tetap awal kata.
         let hits = search(&index, "projects", 10);
         assert_eq!(hits.len(), 1);
         assert!(hits[0].score > 0);
@@ -389,11 +340,8 @@ mod tests {
             entry("Café.txt", r"C:\Users\me\Documents\Café.txt", false),
             entry("notes.txt", r"C:\Users\Jürgen\notes.txt", false),
         ];
-        // Nama beraksen cocok persis, baik diketik dengan aksen...
         assert_eq!(search(&index, "café", 10)[0].item.name, "Café.txt");
-        // ...maupun lewat bagian ASCII-nya.
         assert_eq!(search(&index, "caf", 10)[0].item.name, "Café.txt");
-        // Path beraksen tidak lagi hilang dari hasil pencarian folder induknya.
         assert!(search(&index, "jürgen", 10)
             .iter()
             .any(|hit| hit.item.name == "notes.txt"));

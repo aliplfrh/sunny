@@ -1,26 +1,11 @@
-//! Atomic file replacement shared by the small JSON state files Sunny keeps.
-//!
-//! `fs::rename` replaces the destination atomically on Windows, but it can fail
-//! *transiently* with `ERROR_ACCESS_DENIED` (5), `ERROR_SHARING_VIOLATION` (32)
-//! or `ERROR_LOCK_VIOLATION` (33) while another process briefly holds the
-//! destination open — a sync client such as OneDrive, an antivirus scanner, or
-//! the file indexer. The save is not wrong, it lost a race, so retry briefly
-//! instead of reporting a failure and discarding the user's data.
-//!
-//! Seen in the settings suite: eight concurrent saves, each writing its own
-//! temporary file, still produced `Access is denied. (os error 5)` on the rename.
-
 use std::fs;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-/// Total attempts, including the first one.
 const ATTEMPTS: u32 = 8;
-/// Backoff grows linearly — 5, 10, … 35 ms, at most 140 ms in total.
 const FIRST_DELAY_MS: u64 = 5;
 
-/// Replace `destination` with `temporary`, retrying transient Windows lock errors.
 pub(crate) fn replace(temporary: &Path, destination: &Path) -> io::Result<()> {
     replace_with(temporary, destination, |from, to| fs::rename(from, to))
 }
@@ -48,8 +33,6 @@ fn is_transient(error: &io::Error) -> bool {
     {
         matches!(error.raw_os_error(), Some(5) | Some(32) | Some(33))
     }
-    // Unix renames either succeed or fail permanently: there is no sharing
-    // violation to wait out.
     #[cfg(not(windows))]
     {
         let _ = error;

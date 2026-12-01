@@ -1,4 +1,3 @@
-// Sunny UI — komunikasi dengan backend Rust via Tauri command API.
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
@@ -40,17 +39,14 @@ const videoFileEl = document.getElementById("videoFile");
 const videoRevealEl = document.getElementById("videoReveal");
 const videoRetryEl = document.getElementById("videoRetry");
 
-// Satu bundel UI dipakai dua jendela: launcher (`main`) dan Settings
-// (`settings`). Query string membedakan peran keduanya.
 const IS_SETTINGS_WINDOW =
   new URLSearchParams(location.search).get("window") === "settings";
 if (IS_SETTINGS_WINDOW) document.body.classList.add("settings-window");
 
-let mode = "apps"; // "apps" | "emoji" | "clip" | "files" | "qr" | "video"
+let mode = "apps";
 let settingsOpen = false;
 let capturingHotkey = false;
 
-// Preferensi (default aman; ditimpa oleh settings_get saat startup).
 let SETTINGS = {
   open_at_login: false,
   show_in_tray: true,
@@ -81,14 +77,13 @@ let settingsSaveRequested = false;
 let settingsRenderPending = false;
 const settingsSaveErrors = new Map();
 
-let ALL_EMOJI = []; // diisi async saat startup
+let ALL_EMOJI = [];
 invoke("emoji_all").then((data) => {
   ALL_EMOJI = data;
   refresh();
 });
 const settingsReady = invoke("settings_get")
   .then((s) => {
-    // A broadcast received during hydration is newer than the startup snapshot.
     if (!settingsBroadcastSeq) acceptSettings(s);
     if (!IS_SETTINGS_WINDOW && mode === "apps") refresh();
   })
@@ -98,27 +93,21 @@ const settingsReady = invoke("settings_get")
   });
 let items = [];
 let selected = 0;
-// True once the user has deliberately moved the highlight. Rows marked
-// `requiresManualSelection` refuse Enter until then, so a surprising or
-// destructive action can never be triggered by the row that merely happens to
-// be first. Reset wherever `selected` is reset.
 let selectionMoved = false;
 let launcherHome = { favorites: [], suggestions: [] };
 let homeSeq = 0;
 let actionsOpen = false;
 let actionSelected = 0;
 let favoriteBusy = false;
-let activating = false; // Prevent repeated external launches until reopened or an error.
+let activating = false;
 
-// ── State khusus mode clipboard ──
-let paused = false; // watcher pause?
-let clipType = "all"; // filter dropdown: "all" | "text"
-let clipTotal = 0; // jumlah entri sebelum difilter (untuk "74 items")
+let paused = false;
+let clipType = "all";
+let clipTotal = 0;
 
-// ── State khusus mode file ──
 let fileIndexReady = false;
 let fileTotal = 0;
-let refreshSeq = 0; // penjaga balapan hasil pencarian async
+let refreshSeq = 0;
 let searchTimer = null;
 let qrReadyText = "";
 let videoInstallation = null;
@@ -132,15 +121,6 @@ let omnigetSetupPercent = null;
 let omnigetSetupView = null;
 let videoState = { id: 0, revision: 0, phase: "idle", percent: null, file_path: null, message: "Paste a video URL to begin." };
 
-// Perintah internal — hanya muncul saat dicari (bukan di daftar default).
-//
-// `rootSearch` replaces the old ad-hoc visibility rules (see the Raycast
-// teardown in docs/research). Every command declares *when* it may appear and
-// *how strictly* it must be named:
-//   when:     "empty" (only on an empty box) | "searching" | "always"
-//   matching: "default" (fuzzy) | "always" (must literally name itself)
-//   section:  the group heading, so one command cannot invent a second name
-// `keywords` are explicit aliases: acronyms like "vsc" only ever match here.
 const COMMANDS = [
   { kind: "cmd", cmd: "clip", icon: "📋", name: "Clipboard History",
     keywords: ["clipboard", "history", "riwayat", "papan klip"],
@@ -156,7 +136,6 @@ const COMMANDS = [
     rootSearch: { when: "searching", matching: "default", section: "Commands" } },
   { kind: "cmd", cmd: "video", icon: "↓", name: "Video Download",
     keywords: ["video", "download", "downloader", "omniget", "youtube", "audio"],
-    // Starts a network download, so it must be picked deliberately.
     requiresManualSelection: true,
     rootSearch: { when: "searching", matching: "default", section: "Commands" } },
   { kind: "cmd", cmd: "settings", icon: "⚙️", name: "Settings",
@@ -176,8 +155,6 @@ queryEl.placeholder = MODE_LABEL[mode];
 
 /* ── Quick Web Search ──────────────────────────────────── */
 
-// Engine list comes from the backend so Settings and the launcher cannot drift.
-// A local fallback keeps `?` working during startup, before the call resolves.
 const FALLBACK_ENGINES = [
   { id: "google", name: "Google", template: "https://www.google.com/search?q={query}" },
 ];
@@ -203,15 +180,12 @@ function currentEngine() {
 
 function setBackdrop(url) {
   if (!backdropEl) return;
-  // Failed captures must clear the previous desktop, not leave a stale image.
   const valid = typeof url === "string" && /^data:image\/png;base64,[A-Za-z0-9+/=\r\n]+$/.test(url);
   backdropEl.style.backgroundImage = valid ? `url("${url}")` : "none";
 }
 let backdropFresh = false;
-// Saat start, snapshot mungkin belum selesai diambil → coba beberapa kali.
 let backdropTries = 0;
 function loadBackdrop() {
-  // Jendela Settings punya snapshot sendiri (area tangkapnya berbeda).
   const cmd = IS_SETTINGS_WINDOW ? "settings_backdrop_get" : "backdrop_get";
   invoke(cmd)
     .then((url) => {
@@ -237,7 +211,6 @@ function hideWindow() {
     return;
   }
   invoke("hide_main_window").catch((error) => {
-    // A failed hide must not leave every later launch blocked by the guard.
     activating = false;
     showLauncherError(`Could not hide Sunny: ${error}`);
   });
@@ -361,7 +334,7 @@ function iconElFor(item) {
     img.draggable = false;
     icon.appendChild(img);
   } else {
-    icon.textContent = "🚀"; // fallback bila ikon belum tersedia
+    icon.textContent = "🚀";
   }
   return icon;
 }
@@ -542,8 +515,6 @@ function render() {
       listEl.appendChild(groupEl);
     }
     const row = document.createElement("div");
-    // A row that needs an explicit pick is marked, so the highlight on row 0
-    // never looks like Enter will run it.
     const needsPick = needsManualPick(item);
     row.className = "item" + (i === selected ? " selected" : "") + (needsPick ? " needs-pick" : "");
     row.setAttribute("role", "option");
@@ -718,7 +689,7 @@ function focusAction(index) {
 async function setAppFavorite(item) {
   if (favoriteBusy) return;
   favoriteBusy = true;
-  ++homeSeq; // Invalidate older home requests before the mutation.
+  ++homeSeq;
   showLauncherError();
   closeActions();
   try {
@@ -789,7 +760,6 @@ function effectiveTheme() {
 
 function applyAppearance() {
   document.documentElement.style.setProperty("--fs", SETTINGS.font_size + "px");
-  // Opacity = alpha tint background saja. Teks/ikon di atas sheet tetap pekat.
   const pct = Math.min(100, Math.max(40, Number(SETTINGS.opacity) || 100));
   document.documentElement.style.setProperty("--bg-tint", (pct / 100).toFixed(2));
   applyAccent(SETTINGS.accent);
@@ -806,7 +776,6 @@ function applyAppearance() {
 
 const DEFAULT_ACCENT = "#f08c28";
 
-// Preset yang enak dipakai di tema gelap maupun terang.
 const ACCENT_PRESETS = [
   ["Sunny", "#f08c28"],
   ["Amber", "#e8a33d"],
@@ -838,8 +807,6 @@ function hexToRgb(hex) {
   ];
 }
 
-/// Terapkan aksen ke CSS variable. Turunannya (soft/border) dihitung di sini
-/// supaya CSS tidak perlu tahu format warnanya.
 function applyAccent(hex) {
   const color = normalizeHex(hex) || DEFAULT_ACCENT;
   const [r, g, b] = hexToRgb(color);
@@ -850,7 +817,6 @@ function applyAccent(hex) {
   root.setProperty("--accent-border", `rgba(${r}, ${g}, ${b}, 0.55)`);
 }
 
-// Ikuti perubahan tema Windows saat setelan "System" aktif.
 window
   .matchMedia?.("(prefers-color-scheme: light)")
   ?.addEventListener?.("change", () => {
@@ -873,8 +839,6 @@ function settingsSection(title, rows) {
   return sec;
 }
 
-// Focus key to restore after the next settings render. A per-row reset removes
-// its own button, so the row's control has to receive focus instead.
 let pendingSettingsFocus = "";
 
 /* "Reset to default" for a row whose value differs from the shipped one.
@@ -899,8 +863,6 @@ function settingsRow(label, desc, control, field) {
   left.appendChild(el("div", "t", label));
   if (desc) left.appendChild(el("div", "d", desc));
   const right = el("div", "control");
-  // Reset first, so the value and the control keep the same position whether
-  // or not the row has been changed.
   const reset = field ? resetControl(field, label) : null;
   if (reset) right.appendChild(reset);
   right.appendChild(control);
@@ -1065,7 +1027,7 @@ function accentControl(onChange) {
   hexInput.placeholder = "#f08c28";
   hexInput.oninput = () => {
     const hex = normalizeHex(hexInput.value);
-    if (!hex) return; // biarkan user selesai mengetik
+    if (!hex) return;
     SETTINGS.accent = hex;
     applyAccent(hex);
     native.value = hex;
@@ -1073,8 +1035,6 @@ function accentControl(onChange) {
   };
   hexInput.onblur = () => paint();
 
-  // No "Reset" button here: the row-level ↺ (see resetControl) is the single,
-  // consistent reset affordance for every row that has a meaningful default.
   pickers.append(native, hexInput);
   wrap.append(swatches, pickers);
   paint();
@@ -1171,7 +1131,6 @@ function accelFromEvent(e) {
 }
 
 function handleHotkeyCapture(e) {
-  // Let keyboard users leave the recorder and reach the explicit preset.
   if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
     cancelHotkeyCapture();
     return;
@@ -1202,7 +1161,6 @@ async function setHotkey(accel) {
   try {
     const err = await onSettingChange({ hotkey: accel }, true);
     if (err) {
-      // The backend keeps the previous binding on failure; don't write it again.
       SETTINGS.hotkey = prev;
       SETTINGS_ERROR = err;
     }
@@ -1223,11 +1181,9 @@ function hotkeyControl() {
     capturingHotkey = true;
     btn.classList.add("capturing");
     btn.textContent = "Press a shortcut…";
-    // Keep the recorder as the key target; capture is scoped to this control.
     btn.focus?.({ preventScroll: true });
   };
 
-  // Windows can consume this combo before WebView receives it. No recording needed.
   const winSpace = el("button", "hotkey-win", "Win + Space");
   winSpace.type = "button";
   winSpace.title = "Use Win + Space (Windows may also switch input languages)";
@@ -1241,8 +1197,6 @@ function hotkeyControl() {
 
 /* ── Tab panel Settings (ala Raycast) ──────────────────── */
 
-// Ikon tab: SVG garis seragam (stroke 1.6, 18×18) agar senada satu sama lain.
-// Launcher memakai ikon Sunny sendiri, sesuai permintaan.
 const TAB_ICONS = {
   general:
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
@@ -1291,7 +1245,7 @@ const SETTINGS_DEFAULTS = {
   include_files: true,
   file_results: 8,
   theme: "system",
-  accent: "#f08c28", // Sunny orange — must stay equal to DEFAULT_ACCENT.
+  accent: "#f08c28",
   search_engine: "google",
 };
 
@@ -1309,11 +1263,6 @@ function matchesSettingsFilter(text) {
   return String(text || "").toLowerCase().includes(settingsFilter);
 }
 
-// One flag per section being built, so a nested section (a row can build its own
-// `settingsSection`) restores the outer section's state instead of clearing it.
-// A single boolean silently leaked: `settingsRow` renders inner sections, which
-// reset the flag to `false`, and every later row of the outer section then failed
-// its own filter — so a section-title match showed only its first rows.
 let settingsSectionMatched = false;
 
 /** True when a row survives the search, by its own text or by its section. */
@@ -1408,7 +1357,6 @@ async function checkOmnigetRequirements() {
   updateOmnigetSetupControl();
   try {
     flushPendingSave();
-    // Flush is debounced; await any write already in flight before checking its path.
     if (settingsSavePromise) await settingsSavePromise;
     omnigetSetupMessage = omnigetRequirementSummary(await invoke("video_check"));
   } catch (error) { omnigetSetupMessage = String(error); }
@@ -1423,8 +1371,6 @@ async function downloadOmnigetCli() {
   omnigetSetupPercent = 0;
   omnigetSetupMessage = "Downloading and verifying the official OmniGet CLI. No installer will be run…";
   updateOmnigetSetupControl();
-  // The backend has its own deadline; this only covers a lost event/response so
-  // the button can never stay locked on "Please wait…".
   let watchdog = 0;
   const timeout = new Promise((resolve) => {
     watchdog = setTimeout(() => resolve("timeout"), OMNIGET_SETUP_TIMEOUT_MS);
@@ -1507,7 +1453,6 @@ function renderSettingsTabs() {
     b.setAttribute("aria-selected", String(tab.id === settingsTab));
     const ico = el("span", "tab-ico");
     if (tab.sunny) {
-      // Launcher memakai ikon Sunny agar senada dengan branding aplikasi.
       const img = document.createElement("img");
       img.src = "sunny-icon.png";
       img.alt = "";
@@ -1519,7 +1464,6 @@ function renderSettingsTabs() {
     b.append(ico, el("span", "tab-label", tab.label));
     b.onclick = () => {
       settingsTab = tab.id;
-      // A tab change always redraws, even if the hotkey recorder was capturing.
       if (capturingHotkey) cancelHotkeyCapture();
       resetAllConfirm = false;
       renderSettings(true);
@@ -1532,8 +1476,6 @@ function renderSettings(force = false) {
   const active = document.activeElement;
   if (!force && (capturingHotkey || (active && settingsBodyEl.contains(active) && ["INPUT", "SELECT"].includes(active.tagName)))) {
     settingsRenderPending = true;
-    // Keep the edit the user is making. The deferred draw runs on focusout,
-    // and only when focus actually leaves the field being edited.
     return;
   }
   settingsRenderPending = false;
@@ -1567,8 +1509,6 @@ function renderSettings(force = false) {
           ),
           "show_in_tray"
         ),
-        // No reset for these two: the shortcut and the CLI path belong to the
-        // user, and a reset would silently unbind or re-point them.
         maybeRow(
           "Sunny Hotkey",
           "Record a shortcut, or choose Win + Space. Windows may also switch input languages; Sunny never blocks keys.",
@@ -1771,8 +1711,6 @@ function renderSettings(force = false) {
       ])
     );
   } else if (settingsTab === "about") {
-    // The brand card is not a setting, so a search that matches nothing must
-    // not leave it standing over an otherwise empty panel.
     if (!settingsFilter) sections.push(aboutCard());
     sections.push(
       settingsSectionFiltered("Updates", () => [
@@ -1849,7 +1787,6 @@ function clearSettingsFilter() {
 
 /* ── Auto-update (backend: tauri-plugin-updater) ───────── */
 
-// Installed metadata comes from the running binary, never the latest remote release.
 let installedVersion = null;
 let versionState = "Loading…";
 if (IS_SETTINGS_WINDOW) {
@@ -1866,11 +1803,10 @@ if (IS_SETTINGS_WINDOW) {
       if (settingsOpen && settingsTab === "about") renderSettings();
     });
 }
-let updateState = "idle"; // idle | checking | available | downloading | uptodate | error
+let updateState = "idle";
 let updateInfo = null;
 let updateError = "";
 let updateProgress = 0;
-// One approved silent check per launcher start; the result is shown in About.
 const STARTUP_UPDATE_DELAY_MS = 1200;
 let startupUpdateDone = false;
 
@@ -1944,7 +1880,6 @@ function startupUpdateCheck() {
 }
 setTimeout(startupUpdateCheck, STARTUP_UPDATE_DELAY_MS);
 
-/// Pesan error updater cukup teknis; terjemahkan kasus yang paling sering.
 function friendlyUpdateError(err) {
   const raw = String(err || "");
   if (/valid release JSON|404|not found/i.test(raw)) {
@@ -1966,7 +1901,6 @@ async function installUpdate() {
   renderSettings();
   try {
     await invoke("update_install");
-    // Di Windows proses ditutup oleh installer; jaga-jaga bila tidak.
     await window.__TAURI__.process.relaunch();
   } catch (err) {
     updateState = "error";
@@ -2040,7 +1974,6 @@ async function resetSettings() {
 }
 
 function openSettings() {
-  // Di jendela launcher: buka jendela Settings terpisah (ala Raycast).
   if (!IS_SETTINGS_WINDOW) {
     invoke("settings_open").catch(() => {});
     return;
@@ -2055,7 +1988,6 @@ function openSettings() {
   settingsSearchEl.value = "";
   document.body.classList.add("settings-open");
   settingsEl.hidden = false;
-  // Jendela terpisah: tombol kembali berperan sebagai penutup jendela.
   settingsBackEl.textContent = "×";
   settingsBackEl.title = "Close (Esc)";
   renderSettings();
@@ -2125,7 +2057,6 @@ function saveSettings() {
   const requestedRevision = settingsRevision;
   settingsSaveRequested = true;
   if (!settingsSavePromise) settingsSavePromise = (async () => {
-    // Do not replace still-loading persisted fields with startup defaults.
     await settingsReady;
     while (settingsSaveRequested && pendingSettings.size) {
       settingsSaveRequested = false;
@@ -2138,7 +2069,6 @@ function saveSettings() {
         if (settingsBroadcastSeq === broadcastsAtSend) {
           confirmedSettings = { ...confirmedSettings, ...saved };
         } else {
-          // Preserve unrelated changes received while this write was in flight.
           for (const key of submitted.keys()) confirmedSettings[key] = saved[key];
         }
         for (const [key, patch] of submitted) {
@@ -2149,14 +2079,12 @@ function saveSettings() {
         refreshSettingsView();
         if (!pendingSettings.size) flashSaved();
       } catch (error) {
-        // Roll back only this failed revision, leaving newer edits queued.
         for (const [key, patch] of submitted) {
           if (pendingSettings.get(key)?.revision === patch.revision) pendingSettings.delete(key);
         }
         rebaseSettings();
         SETTINGS_ERROR = String(error);
         for (const patch of submitted.values()) settingsSaveErrors.set(patch.revision, SETTINGS_ERROR);
-        // Keep error attribution bounded while overlapping callers finish.
         while (settingsSaveErrors.size > 32) settingsSaveErrors.delete(settingsSaveErrors.keys().next().value);
         invoke("settings_preview", { settings: { ...SETTINGS } }).catch(() => {});
         refreshSettingsView(true);
@@ -2181,7 +2109,6 @@ function onSettingChange(patch, immediate = false) {
   SETTINGS_ERROR = "";
   settingsSavedEl.classList.remove("show");
 
-  // Preview native (opacity/ukuran jendela) — throttle agar slider tetap ringan.
   const now = performance.now();
   if (immediate || now - lastPreviewAt > 70) {
     lastPreviewAt = now;
@@ -2203,7 +2130,6 @@ function onSettingChange(patch, immediate = false) {
 /* ── Pemuatan data per mode ────────────────────────────── */
 
 const fuzzy = (needle, hay) => {
-  // pencocokan longgar sederhana: semua karakter urut muncul
   const n = needle.toLowerCase(), h = hay.toLowerCase();
   let i = 0;
   for (const ch of n) {
@@ -2226,8 +2152,6 @@ function commandVisible(command, query) {
   const text = String(query || "").toLowerCase().trim();
   if (rule.when === "empty" && text) return false;
   if (rule.when === "searching" && !text) return false;
-  // "named" means the query must literally mention it, so a broad query does
-  // not duplicate a dedicated section (files, when root file search is on).
   if (rule.matching === "named") {
     if (command.cmd === "files" && !SETTINGS.include_files) return true;
     if (!text) return false;
@@ -2399,7 +2323,6 @@ async function refresh() {
 
   try {
     if (mode === "video") {
-      // Typing never starts OmniGet or contacts the pasted URL.
     } else if (mode === "qr") {
       qrReadyText = "";
       if (q) {
@@ -2435,7 +2358,6 @@ async function refresh() {
         ...home.suggestions.map((app) => ({ ...app, kind: "app", group: "Suggestions" }))
       );
     } else if (q.endsWith("?") || q.startsWith("?")) {
-      // Explicit web intent never scans local apps/files or waits for IPC.
       const engine = currentEngine();
       const searchText = q.replace(/^\?+|\?+$/g, "").trim();
       if (engine && Array.from(searchText).length >= 2) {
@@ -2446,7 +2368,6 @@ async function refresh() {
       }
     } else {
       const fileLimit = Math.max(0, Math.min(30, Number(SETTINGS.file_results) || 0));
-      // Attach error handling immediately: files may reject before apps finish.
       const fileRequest = SETTINGS.include_files && fileLimit > 0 && q.length >= 2
         ? invoke("search_files", { query: q, limit: fileLimit }).then(
             (value) => ({ value }), (error) => ({ error }))
@@ -2465,15 +2386,10 @@ async function refresh() {
       if (lorem.status === "fulfilled" && lorem.value != null) {
         resultRows.push({ kind: "lorem", expr: q, text: lorem.value });
       }
-      // One admission rule for every command, driven by its own metadata.
-      // The section decides the heading; `mergeSections` keeps every section
-      // contiguous so the renderer never emits the same heading twice.
       const cmds = COMMANDS
         .filter((c) => commandVisible(c, q))
         .map(({ keywords, rootSearch, ...c }) => ({ ...c, group: rootSearch.section }));
       const str = apps.status === "fulfilled" ? apps.value : [];
-      // Results lead, commands follow as their own section: a named command
-      // (e.g. "Settings") must not split the app list into two "Results" blocks.
       nextItems.push(...mergeSections([
         { group: "Results", rows: [...resultRows, ...str.map((hit) => ({ ...hit.item, kind: "app" }))] },
         cmds,
@@ -2482,7 +2398,6 @@ async function refresh() {
         if (result.status === "rejected") showLauncherError(result.reason);
       }
       if (fileRequest) {
-        // Publish apps atomically before slow files; backing items always match DOM.
         items = [...nextItems];
         selected = 0;
         selectionMoved = false;
@@ -2500,7 +2415,6 @@ async function refresh() {
           .slice(0, fileLimit)
           .map((hit) => ({ ...hit.item, kind: "file", group: "Files" }));
         nextItems.push(...files);
-        // Files are appended only. Preserve a user's app selection and its index.
         items = nextItems;
         render();
         return;
@@ -2550,7 +2464,6 @@ async function activate(i) {
     refresh();
     if (mode === "video") loadVideo();
   } else if (item.kind === "clip") {
-    // Copy, then paste into the window that had focus before Sunny opened.
     try {
       await invoke("paste_to_active_window", { text: item.text });
     } catch (error) {
@@ -2582,8 +2495,6 @@ function resetLauncherSearch() {
   if (IS_SETTINGS_WINDOW || settingsOpen) return;
   activating = false;
   qrReadyText = "";
-  // Invalidate in-flight requests before clearing anything, so they cannot restore
-  // the previous query's results after the launcher has reopened.
   refreshSeq++;
   queryEl.value = "";
   queryEl.placeholder = MODE_LABEL.apps;
@@ -2598,8 +2509,6 @@ function resetLauncherSearch() {
 listen("sunny:shown", () => {
   if (IS_SETTINGS_WINDOW) return;
   resetLauncherSearch();
-  // Event `sunny:backdrop` biasanya sudah membawa snapshot baru; fetch hanya
-  // bila event terlewat (mis. saat WebView belum selesai dimuat).
   if (!backdropFresh) {
     invoke("backdrop_get").then(setBackdrop).catch(() => {});
   }
@@ -2611,8 +2520,6 @@ window.addEventListener("focus", () => {
 });
 if (!IS_SETTINGS_WINDOW) queryEl.focus();
 
-// Perubahan yang masih menunggu debounce tetap disimpan saat jendela
-// disembunyikan/ditutup — ini penyebab setelan kadang "hilang".
 window.addEventListener("blur", () => {
   flushPendingSave();
   if (capturingHotkey) cancelHotkeyCapture();
@@ -2657,8 +2564,6 @@ settingsSearchEl.addEventListener("input", () => {
 
 queryEl.addEventListener("input", () => {
   if (mode === "video") { renderVideo(); return; }
-  // Invalidate immediately, not when the timer fires. Enter cannot activate a
-  // result belonging to the previous query during the short typing debounce.
   ++refreshSeq;
   clearTimeout(searchTimer);
   closeActions(false);
@@ -2687,8 +2592,6 @@ document.addEventListener("focusout", (e) => {
   const next = e?.relatedTarget;
   const stayingInField = next && settingsBodyEl.contains(next) &&
     ["INPUT", "SELECT"].includes(next.tagName);
-  // A draft in a field stays untouched while focus moves between inputs.
-  // Leaving the body (or reaching a button) is safe to redraw.
   setTimeout(() => refreshSettingsView(stayingInField ? false : true), 0);
 });
 clipFilterEl.addEventListener("change", () => {
@@ -2703,25 +2606,18 @@ pauseBtnEl.addEventListener("click", () => {
 });
 
 window.addEventListener("keydown", (e) => {
-  // Recording is scoped to the recorder control; other keys keep their normal
-  // Settings behaviour (search box, buttons, shortcuts).
   if (capturingHotkey && recorderHasFocus(e)) {
     handleHotkeyCapture(e);
     return;
   }
 
-  // Panel Settings terbuka: Esc kembali ke launcher.
   if (settingsOpen) {
     if (e.key === "Escape") {
       e.preventDefault();
-      // In the search box, Esc clears the filter before it closes the window,
-      // so one keystroke undoes a search without losing the panel.
       if (settingsFilter && e.target === settingsSearchEl) clearSettingsFilter();
       else closeSettings();
       return;
     }
-    // Enter on the "nothing matched" state clears the filter instead of
-    // leaving the user stuck at a dead end.
     if (e.key === "Enter" && !e.ctrlKey && !e.altKey && !e.metaKey && settingsFilter &&
         settingsBodyEl.querySelector(".settings-empty")) {
       e.preventDefault();
@@ -2748,7 +2644,6 @@ window.addEventListener("keydown", (e) => {
     return;
   }
 
-  // Ctrl+, → Settings (pintasan ala Raycast).
   if (e.ctrlKey && !e.altKey && (e.key === "," || e.key === "<")) {
     e.preventDefault();
     openSettings();
@@ -2769,15 +2664,12 @@ window.addEventListener("keydown", (e) => {
       e.preventDefault();
       if (!e.repeat) startVideo();
     }
-    // Tab, arrows and Enter on buttons/selects retain their native behavior.
     return;
   }
 
-  // Let native buttons activate normally instead of opening the selected row.
   if (e.key === "Enter" && e.target?.tagName === "BUTTON") return;
 
   const max = Math.max(items.length - 1, 0);
-  // Ctrl+J / Ctrl+K (opsional, Settings → Keyboard → Vim Navigation).
   const vimDown = SETTINGS.vim_nav && e.ctrlKey && e.key.toLowerCase() === "j";
   const vimUp = SETTINGS.vim_nav && e.ctrlKey && e.key.toLowerCase() === "k";
   if (e.key === "ArrowDown" || vimDown) {
@@ -2801,14 +2693,12 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     backToApps();
   } else if (mode === "clip" && e.ctrlKey && e.key.toLowerCase() === "d") {
-    // Hapus entri terpilih
     e.preventDefault();
     const item = items[selected];
     if (item?.kind === "clip") {
       invoke("clip_delete", { id: item.id }).then(refresh).catch(showLauncherError);
     }
   } else if (mode === "clip" && e.ctrlKey && e.key.toLowerCase() === "b") {
-    // "Actions": salin entri tanpa paste (aksi alternatif)
     e.preventDefault();
     const item = items[selected];
     if (item?.kind === "clip") {
@@ -2818,7 +2708,6 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     copyFilePath(items[selected]);
   } else if (items[selected]?.kind === "file" && e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "r") {
-    // Tampilkan file terpilih di File Explorer (berlaku juga di pencarian utama).
     e.preventDefault();
     revealFilePath(items[selected]);
   } else if (e.key === "Enter") {
@@ -2840,10 +2729,8 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-// Jendela Settings: langsung tampilkan panelnya saat dimuat.
 if (IS_SETTINGS_WINDOW) {
   openSettings();
-  // Kontrol titlebar kustom (jendela frameless).
   const appWindow = window.__TAURI__.window.getCurrentWindow();
   winMinEl?.addEventListener("click", () => appWindow.minimize());
   winMaxEl?.addEventListener("click", () => appWindow.toggleMaximize());

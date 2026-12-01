@@ -1,4 +1,3 @@
-//! Reproducible, synthetic search benchmark; never reads personal files/history.
 use std::time::Instant;
 use sun_core::{apps::AppEntry, files::FileEntry};
 
@@ -23,7 +22,6 @@ fn main() {
             times[7], times[14]
         );
     }
-    // Model the previous hot path's deep copy of an icon-heavy app index.
     let apps: Vec<_> = (0..400)
         .map(|i| AppEntry {
             name: format!("App {i}"),

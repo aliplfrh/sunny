@@ -1,5 +1,3 @@
-//! Persistent Favorites and successful-launch ranking for the launcher home.
-
 use crate::apps::AppEntry;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -11,7 +9,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const SUGGESTION_LIMIT: usize = 8;
 static NEXT_SAVE: AtomicU64 = AtomicU64::new(0);
 
-/// Only installed app metadata is sent to the frontend, never raw usage records.
 #[derive(Debug, Clone, Serialize)]
 pub struct LauncherHome {
     pub favorites: Vec<AppEntry>,
@@ -30,12 +27,9 @@ struct LaunchUsage {
 struct HistoryData {
     favorites: Vec<String>,
     usage: BTreeMap<String, LaunchUsage>,
-    // A persisted logical clock gives deterministic recency without wall-clock changes.
     sequence: u64,
 }
 
-/// Local-only app favorites and usage. Mutations persist before changing memory.
-/// Callers must serialize access and record launches only after launch succeeds.
 #[derive(Default)]
 pub struct LauncherHistory {
     path: Option<PathBuf>,
@@ -43,9 +37,6 @@ pub struct LauncherHistory {
 }
 
 impl LauncherHistory {
-    /// Load `%LOCALAPPDATA%/Sunny/launcher-history.json` without creating files.
-    /// Missing or corrupt history starts empty. If no local data directory can be
-    /// resolved, keep history in memory rather than writing into a shared directory.
     pub fn load() -> Self {
         let base = std::env::var_os("LOCALAPPDATA")
             .filter(|path| !path.is_empty())
@@ -57,7 +48,6 @@ impl LauncherHistory {
         }
     }
 
-    /// Load from an explicit file, useful for isolated tests and alternate profiles.
     pub fn load_from(path: impl AsRef<Path>) -> Self {
         let path = path.as_ref().to_path_buf();
         let mut data: HistoryData = fs::read(&path)
@@ -87,12 +77,10 @@ impl LauncherHistory {
         }
     }
 
-    /// Construct empty history with no filesystem reads or writes.
     pub fn in_memory() -> Self {
         Self::default()
     }
 
-    /// Append new favorites in selection order; repeated operations are idempotent.
     pub fn set_favorite(&mut self, path: &str, favorite: bool) -> Result<(), String> {
         let key = app_key(path)?;
         let present = self.data.favorites.contains(&key);
@@ -108,8 +96,6 @@ impl LauncherHistory {
         self.commit(next)
     }
 
-    /// How many times this app has been launched, for search tiebreaks.
-    /// Returns 0 for unknown paths, so a missing entry never hides an app.
     pub fn usage_count(&self, path: &str) -> i64 {
         app_key(path)
             .ok()
@@ -118,7 +104,6 @@ impl LauncherHistory {
             .unwrap_or(0)
     }
 
-    /// Count one successful launch. Never call this for failed launch attempts.
     pub fn record_launch(&mut self, path: &str) -> Result<(), String> {
         let key = app_key(path)?;
         let mut next = self.data.clone();
@@ -129,8 +114,6 @@ impl LauncherHistory {
         self.commit(next)
     }
 
-    /// Build home from current installed apps, omitting stale history entries.
-    /// Favorites are unbounded; suggestions exclude favorites and are limited to eight.
     pub fn home(&self, apps: &[AppEntry]) -> LauncherHome {
         let mut installed = BTreeMap::new();
         for app in apps {
@@ -192,8 +175,6 @@ fn save_atomic(path: &Path, data: &HistoryData) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|_| "Could not create the launcher history directory.".to_string())?;
     }
-    // Same-directory rename replaces the old file atomically, including on Windows.
-    // create_new prevents overwriting an unrelated file or following a stale temp link.
     let temporary = path.with_extension(format!(
         "json.{}.{}.tmp",
         std::process::id(),
@@ -272,10 +253,8 @@ mod tests {
         history.record_launch(&apps[0].path).unwrap();
         assert_eq!(history.usage_count(&apps[0].path), 2);
         assert_eq!(history.usage_count(&apps[1].path), 0);
-        // Windows path variants resolve to the same counter.
         let variant = apps[0].path.replace('\\', "/").to_uppercase();
         assert_eq!(history.usage_count(&variant), 2);
-        // An unusable path is 0, never a panic or an error.
         assert_eq!(history.usage_count(""), 0);
     }
 
@@ -412,7 +391,6 @@ mod tests {
         let mut history = LauncherHistory::load_from(&path);
         history.set_favorite(&apps[0].path, true).unwrap();
         history.record_launch(&apps[1].path).unwrap();
-        // A directory at the destination deterministically blocks atomic replacement.
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
         assert!(history.set_favorite(&apps[0].path, false).is_err());

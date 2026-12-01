@@ -1,28 +1,15 @@
-//! Quick web search: a query ending in `?` is handed to a search engine.
-//!
-//! Sunny itself performs no network access here. The generated URL is opened in
-//! the user's browser, so this stays outside the "no network calls" rule while
-//! still being instant.
-
 use serde::{Deserialize, Serialize};
 
-/// One selectable search destination.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SearchEngine {
-    /// Stable identifier stored in settings.
     pub id: String,
-    /// Human label shown in the launcher and Settings.
     pub name: String,
-    /// URL template; `{query}` is replaced with the encoded query.
     pub template: String,
-    /// Optional extra token appended to the query (for example `" site:reddit.com"`).
     #[serde(default)]
     pub suffix: String,
 }
 
 impl SearchEngine {
-    /// Build the final URL. The query is percent-encoded, so spaces, `&`, `#`,
-    /// and non-ASCII text cannot break the URL or inject parameters.
     pub fn url(&self, query: &str) -> String {
         let mut full = query.trim().to_string();
         if !self.suffix.trim().is_empty() {
@@ -33,7 +20,6 @@ impl SearchEngine {
     }
 }
 
-/// Engines offered out of the box, in the order they should be offered.
 pub fn default_engines() -> Vec<SearchEngine> {
     vec![
         engine(
@@ -79,8 +65,6 @@ fn engine(id: &str, name: &str, template: &str) -> SearchEngine {
     }
 }
 
-/// Look up an engine by id, falling back to Google for unknown ids so a
-/// hand-edited settings file cannot disable the feature entirely.
 pub fn engine_by_id(id: &str) -> SearchEngine {
     default_engines()
         .into_iter()
@@ -94,8 +78,6 @@ pub fn engine_by_id(id: &str) -> SearchEngine {
         })
 }
 
-/// Why a query is not a web search. Returned instead of `None` so the UI can
-/// explain itself rather than silently doing nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotASearch {
     MissingQuestionMark,
@@ -103,10 +85,6 @@ pub enum NotASearch {
     TooShort,
 }
 
-/// Parse a raw launcher query into `(text to search, had_question_mark)`.
-///
-/// `?` may appear at the end (`rust ownership?`) or at the start (`?rust`), which
-/// is the more natural way to type it on a keyboard.
 pub fn split_query(raw: &str) -> (String, bool) {
     let trimmed = raw.trim();
     let marked = trimmed.ends_with('?') || trimmed.starts_with('?');
@@ -114,7 +92,6 @@ pub fn split_query(raw: &str) -> (String, bool) {
     (text, marked)
 }
 
-/// Validate a marked query and produce its URL.
 pub fn prepare(raw: &str, engine: &SearchEngine) -> Result<(String, String), NotASearch> {
     let (text, marked) = split_query(raw);
     if !marked {
@@ -155,7 +132,6 @@ mod tests {
             url,
             "https://www.google.com/search?q=c%2B%2B%20%26%20rust%20%231"
         );
-        // No raw separator can leak into the query string.
         assert!(!url.split("q=").nth(1).unwrap().contains('&'));
     }
 

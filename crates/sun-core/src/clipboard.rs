@@ -1,12 +1,3 @@
-//! Clipboard history service. Port konsep clipboard vicinae (Fase 2).
-//!
-//! Strategi MVP: polling nomor urut clipboard tiap 400ms (murah, tanpa hook),
-//! teks saja (gambar menyusul), dedupe, persist ke
-//! %LOCALAPPDATA%\Sunny\clipboard-history.json.
-//!
-//! Tiap entri disimpan lengkap dengan metadata gaya Raycast:
-//! jenis konten, ukuran byte, dan checksum MD5 (untuk panel detail).
-
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -18,17 +9,12 @@ pub const MAX_ENTRIES: usize = 100;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClipEntry {
-    /// Unix epoch ms saat entri dibuat (dipakai juga sebagai id)
     pub id: u64,
-    /// Isi teks
     pub text: String,
-    /// Jenis konten: "text" (nanti: "image", "file")
     #[serde(default = "default_kind")]
     pub kind: String,
-    /// Ukuran konten dalam byte (UTF-8)
     #[serde(default)]
     pub size: u64,
-    /// Checksum MD5 hex — ditampilkan di panel detail
     #[serde(default)]
     pub hash: String,
 }
@@ -46,9 +32,7 @@ fn now_ms() -> u64 {
 
 pub struct ClipboardStore {
     list: Mutex<Vec<ClipEntry>>,
-    /// Serializes disk writes so a stale snapshot cannot overwrite a newer one.
     save_lock: Mutex<()>,
-    /// Watcher berhenti merekam saat pause aktif (toggle ala Raycast).
     paused: AtomicBool,
 }
 
@@ -78,14 +62,11 @@ impl ClipboardStore {
         self.paused.load(Ordering::Relaxed)
     }
 
-    /// Toggle pause. Kembalikan status terbaru.
     pub fn toggle_pause(&self) -> bool {
         self.paused.store(!self.is_paused(), Ordering::Relaxed);
         self.is_paused()
     }
 
-    /// Load riwayat dari disk (dipanggil sekali di startup). Entri lama
-    /// tanpa metadata diberi hash/size/kind secara lengkap (backfill).
     pub fn load(&self) {
         let path = history_path();
         if let Ok(bytes) = fs::read(&path) {
@@ -112,7 +93,6 @@ impl ClipboardStore {
         }
     }
 
-    /// Masukkan teks baru. Kembalikan true bila riwayat berubah.
     pub fn push(&self, text: &str) -> bool {
         if text.trim().is_empty() || text.len() > 100_000 {
             return false;
@@ -122,10 +102,8 @@ impl ClipboardStore {
             return false;
         };
         if list.first().map(|e| e.text == text).unwrap_or(false) {
-            return false; // duplikat teratas
+            return false;
         }
-        // Ids double as the delete key, so they must stay unique even when two
-        // entries arrive inside the same millisecond.
         let latest = list.first().map(|e| e.id).unwrap_or(0);
         let entry = ClipEntry {
             id: now_ms().max(latest.saturating_add(1)),
@@ -134,13 +112,12 @@ impl ClipboardStore {
             size: bytes.len() as u64,
             hash: md5_hex(bytes),
         };
-        list.retain(|e| e.text != text); // entri lama naik ke atas
+        list.retain(|e| e.text != text);
         list.insert(0, entry);
         list.truncate(MAX_ENTRIES);
         true
     }
 
-    /// Hapus entri berdasar id. Kembalikan true bila ada yang terhapus.
     pub fn delete(&self, id: u64) -> bool {
         let Ok(mut list) = self.list.lock() else {
             return false;
@@ -150,15 +127,11 @@ impl ClipboardStore {
         list.len() != before
     }
 
-    /// Simpan ke disk secara atomik (temp file + rename).
     pub fn save(&self) -> Result<(), String> {
         self.save_to(&history_path())
     }
 
-    /// Same atomic write against an explicit path, so tests stay isolated.
     pub fn save_to(&self, path: &Path) -> Result<(), String> {
-        // Hold the write lock across snapshot + rename; otherwise an older
-        // snapshot could land after a newer one and undo a deletion.
         let _guard = self
             .save_lock
             .lock()

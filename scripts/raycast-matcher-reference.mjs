@@ -1,30 +1,3 @@
-// raycast-matcher-reference.mjs
-//
-// Faithful, dependency-free transcription of the fuzzy matcher that ships in
-// Raycast 2.14.0 (frontend/main-window-BA9jIdSt.js). Every block below keeps
-// the original minified identifier in a comment so it can be diffed against
-// the bundle byte-for-byte.
-//
-//   Vf   -> WEIGHTS        weight enum
-//   Hf   -> LIMITER        Uint8Array(128) limiter byte table
-//   sae  -> BRIDGE_MIN     the `2` in `u > sae`
-//   oae  -> DpTable        two-row rolling DP storage
-//   cae  -> EMPTY_BOUNDS   shared scratch returned by lae() when no boundary
-//   lae  -> wordBoundaries camelCase detection
-//   Wf   -> normalize()
-//   mae  -> weightAt()     weight of a match at a given text index
-//   Kf   -> matchScore()   the scorer
-//   Gf   -> admit()        tier gate
-//   qf   -> rank()         numeric rank
-//
-// NOTHING here is "improved". Odd edge cases (empty query yielding a NEG_INF
-// score, `first` weight applying only at text index 0, the `c < 2` early
-// return, the shared scratch array) are reproduced deliberately.
-
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
 /** -(2**53-1): the original spells this out inline everywhere. */
 const NEG_INF = -(2 ** 53 - 1);
 
@@ -53,10 +26,6 @@ for (const ch of ["\t", "\n", " ", "-", ".", "/", "(", ")", "[", "]"]) {
  * has MORE than this many meaningful (non-limiter) characters.
  */
 const SUBSEQUENCE_CHECK_MIN = 2;
-
-// ---------------------------------------------------------------------------
-// oae -> DpTable
-// ---------------------------------------------------------------------------
 
 /**
  * `oae=class{width;rows;storage;...}`
@@ -98,9 +67,6 @@ class DpTable {
   }
 
   getPreviousRowColumn(column) {
-    // Deliberately `(this.rows - 1) % 2 * this.width`. When `rows === 0` this
-    // is `-width`, i.e. a negative index -> `undefined`, which every caller
-    // treats as "no predecessor". Reproduced as-is.
     const base = ((this.rows - 1) % 2) * this.width;
     return this.storage[base + column];
   }
@@ -123,10 +89,6 @@ class DpTable {
 
 /** `Uf=new oae` — a single module-level instance, reset on every call. */
 const Uf = new DpTable();
-
-// ---------------------------------------------------------------------------
-// lae -> wordBoundaries, Wf -> normalize
-// ---------------------------------------------------------------------------
 
 /**
  * `cae=new Uint8Array` — a module-level scratch buffer. `lae` returns this
@@ -177,10 +139,6 @@ export function normalize(text) {
   };
 }
 
-// ---------------------------------------------------------------------------
-// mae -> weightAt
-// ---------------------------------------------------------------------------
-
 /**
  * `function mae(e,t,n)` — weight for a match at text index `t`.
  *
@@ -197,10 +155,6 @@ function weightAt(normalizedText, index, bounds) {
   const isLimiter = LIMITER[normalizedText.charCodeAt(index)];
   return startsWord && !isLimiter ? WEIGHTS.wordBeginning : WEIGHTS.default;
 }
-
-// ---------------------------------------------------------------------------
-// Kf -> matchScore
-// ---------------------------------------------------------------------------
 
 /**
  * `function Kf(e,t,n)` — the scorer.
@@ -220,7 +174,6 @@ export function matchScore(target, query, options) {
   const s = r.length;
   const c = a.length;
 
-  // Count the limiters in the query; `u` is the number of "meaningful" chars.
   let limiterCount = 0;
   for (let e = 0; e < c; e++) {
     const t = a.charCodeAt(e);
@@ -230,14 +183,11 @@ export function matchScore(target, query, options) {
 
   if (u > s) return "unmatched";
 
-  // `if(u>sae)` — a cheap greedy subsequence pre-pass. This only *rejects*; it
-  // never accepts. It exists purely to skip the DP for hopeless queries.
   if (u > SUBSEQUENCE_CHECK_MIN) {
     let pos = 0;
     for (let e = 0; e < c; e++) {
       const t = a.charCodeAt(e);
       if (LIMITER[t] && (!literalDots || t !== 46)) {
-        // A query limiter consumes a text limiter if one is sitting right here.
         if (pos < s && LIMITER[r.charCodeAt(pos)]) pos++;
         continue;
       }
@@ -256,29 +206,21 @@ export function matchScore(target, query, options) {
 
   Uf.reset(s);
 
-  let lastMatchColumn = -1; // `d` — first (leftmost) match column of the previous row
-  let skipped = 0; // `f`
-  let matchedRows = 0; // `p`
+  let lastMatchColumn = -1;
+  let skipped = 0;
+  let matchedRows = 0;
 
   for (let e = 0; e < c; e++) {
     Uf.startRow();
     const t = a.charCodeAt(e);
     const isQueryLimiter = LIMITER[t] && (!literalDots || t !== 46);
-    const budget = u - 1 - matchedRows; // `l`
-    let firstHit = -1; // `m`
-    const columnStart = lastMatchColumn + 1; // `h`
-    const columnEnd = s - budget; // `g`
-    // `_` — best score carried forward from a previous row. NOTE: this is a
-    // RUNNING MAX over `getPreviousRowColumn(col-2)` for every col scanned so
-    // far in this row, not a single-column lookback. Combined with the `-1`
-    // penalty it means a gap of ANY length can be bridged (costing 1 per
-    // bridged query character, not per skipped text character). This is the
-    // real behaviour; see the report for the `vsc` / `cpd` consequences.
+    const budget = u - 1 - matchedRows;
+    let firstHit = -1;
+    const columnStart = lastMatchColumn + 1;
+    const columnEnd = s - budget;
     let bridge = NEG_INF;
 
     for (let col = columnStart; col < columnEnd; col++) {
-      // `if(d>=0&&e-2>=d){let t=Uf.getPreviousRowColumn(e-2);t>_&&(_=t)}`
-      // Running max (see the note on `bridge` above).
       if (lastMatchColumn >= 0 && col - 2 >= lastMatchColumn) {
         const v = Uf.getPreviousRowColumn(col - 2);
         if (v > bridge) bridge = v;
@@ -286,12 +228,10 @@ export function matchScore(target, query, options) {
 
       const textChar = r.charCodeAt(col);
       const equal = textChar === t;
-      // A query limiter may consume a *different* text limiter, at weight 1.
       const limiterSwap = !equal && isQueryLimiter && LIMITER[textChar];
 
       if (equal || limiterSwap) {
         if (lastMatchColumn < 0) {
-          // First query character: `first` weight applies only at column 0.
           const w = limiterSwap
             ? WEIGHTS.limiter
             : col === 0
@@ -314,8 +254,6 @@ export function matchScore(target, query, options) {
       lastMatchColumn = firstHit;
       matchedRows += 1;
     } else if (isQueryLimiter) {
-      // The query limiter found no text limiter: skip it, and drop this DP row
-      // so it does not become the "previous row" of the next one.
       skipped += 1;
       if (e < c - 1) Uf.ignoreRow();
     } else {
@@ -325,10 +263,6 @@ export function matchScore(target, query, options) {
 
   return { score: Uf.maxScore(), skipped };
 }
-
-// ---------------------------------------------------------------------------
-// Gf -> admit
-// ---------------------------------------------------------------------------
 
 /**
  * `function Gf(e,t,n)` — tier gate.
@@ -351,10 +285,6 @@ export function admit(match, queryLength, tier) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// qf -> rank
-// ---------------------------------------------------------------------------
-
 /**
  * `function qf(e){return e===`unmatched`?-(2**53-1):e===`exact`?2**53-1:e.score}`
  */
@@ -363,10 +293,6 @@ export function rank(match) {
   if (match === "exact") return 2 ** 53 - 1;
   return match.score;
 }
-
-// ---------------------------------------------------------------------------
-// Extras (exported for inspection / test-vector generation)
-// ---------------------------------------------------------------------------
 
 export const LIMITER_CHARS = ["\t", "\n", " ", "-", ".", "/", "(", ")", "[", "]"];
 export const NEG_INF_SCORE = NEG_INF;

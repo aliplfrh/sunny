@@ -1,12 +1,9 @@
-//! Pure validation and progress parsing for the optional OmniGet CLI integration.
-
 use serde::Serialize;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
 
-/// Build only the download subcommand. URLs never go through a command shell.
 pub fn download_args(url: &str, quality: &str, output: &str) -> Result<Vec<String>, String> {
     let url = url.trim();
     if url.is_empty() || url.len() > 4096 || url.chars().any(char::is_control) {
@@ -43,7 +40,6 @@ pub enum CliUpdate {
     Failed,
 }
 
-/// Ignore diagnostics and unknown records. Never forward raw errors/URLs to logs.
 pub fn parse_line(line: &str) -> Option<CliUpdate> {
     if line.len() > 64 * 1024 {
         return None;
@@ -51,8 +47,6 @@ pub fn parse_line(line: &str) -> Option<CliUpdate> {
     let value: serde_json::Value = match serde_json::from_str(line.trim()) {
         Ok(value) => value,
         Err(_) => {
-            // OmniGet's download.rs currently formats Option fields as Some/None.
-            // Accept only its exact progress prefix; do not evaluate the rest.
             let number = line
                 .trim()
                 .strip_prefix("{\"type\":\"progress\",\"percent\":")?
@@ -83,7 +77,6 @@ fn progress(percent: f64) -> Option<CliUpdate> {
         .then(|| CliUpdate::Progress(percent.max(0.0)))
 }
 
-/// Lifecycle of one download. Serialized as the lowercase strings the UI checks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Phase {
@@ -125,7 +118,6 @@ struct Job {
     reported_failure: bool,
 }
 
-/// One download at a time; state survives hiding/reopening the launcher.
 #[derive(Default)]
 pub struct Downloads(Mutex<Job>);
 
@@ -163,7 +155,6 @@ impl Downloads {
         }
         match update {
             CliUpdate::Progress(percent) => {
-                // Bound event frequency even if a provider emits thousands of records.
                 if job
                     .status
                     .percent
@@ -175,7 +166,6 @@ impl Downloads {
                 job.status.percent = Some(percent);
                 job.status.message = "Downloading with OmniGet…".into();
             }
-            // A completion record is provisional until the process exits successfully.
             CliUpdate::Complete(path) => {
                 job.status.file_path = Some(path);
             }
@@ -291,7 +281,6 @@ mod tests {
             parse_line(r#"{"type":"progress","percent":42.5,"speed_bps":123}"#),
             Some(CliUpdate::Progress(42.5))
         );
-        // Upstream currently prints Rust Option debug values, not valid JSON.
         assert_eq!(
             parse_line(
                 r#"{"type":"progress","percent":12,"downloaded_bytes":Some(123),"total_bytes":None}"#

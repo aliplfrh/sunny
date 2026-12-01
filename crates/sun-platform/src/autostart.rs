@@ -1,5 +1,3 @@
-//! Current-user startup registration. Tests never access the registry.
-
 #[cfg(any(windows, test))]
 fn startup_command(executable: &std::path::Path) -> String {
     format!("\"{}\" --autostart", executable.display())
@@ -16,8 +14,6 @@ fn startup_disabled(bytes: &[u8]) -> bool {
     )
 }
 
-/// Reconcile the current executable path, even if the saved setting has not changed.
-/// Never override a deliberate disable in Windows Startup apps.
 #[cfg(windows)]
 pub fn set_autostart(enabled: bool) -> Result<(), String> {
     use winreg::{

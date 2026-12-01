@@ -1,4 +1,3 @@
-// Isolated UI tests: no WebView, desktop input, registry, or keyboard hooks.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");

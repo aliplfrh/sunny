@@ -1,9 +1,3 @@
-//! Preferensi aplikasi (Fase 2) — model setelan ala Raycast/Sonora.
-//!
-//! Disimpan sebagai JSON di `%LOCALAPPDATA%\Sunny\settings.json`. Nilai yang
-//! tidak masuk akal dinormalisasi saat dimuat/diubah (clamp), supaya file yang
-//! diedit manual tidak bisa membuat UI rusak.
-
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -15,41 +9,23 @@ static NEXT_SETTINGS_SAVE: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Jalankan Sunny saat user login (HKCU\...\Run).
     pub open_at_login: bool,
-    /// Tampilkan ikon tray.
     pub show_in_tray: bool,
-    /// Accelerator global (format Tauri, mis. "Alt+Space").
     pub hotkey: String,
-    /// "sonora" (Inter, default) atau "system".
     pub font: String,
-    /// Ukuran font dasar UI (px), 12–20.
     pub font_size: u32,
-    /// Opasitas jendela dalam persen, 40–100.
     pub opacity: u32,
-    /// Efek blur UI dekoratif (di dalam halaman).
     pub blur_ui: bool,
-    /// "compact" (Raycast Compact) atau "expanded" (Raycast Expanded).
     pub window_mode: String,
-    /// Tampilkan baris petunjuk tombol di bawah launcher.
     pub show_footer: bool,
-    /// Awalan untuk masuk mode emoji (default ":").
     pub emoji_prefix: String,
-    /// Backspace saat kolom kosong kembali ke pencarian aplikasi.
     pub backspace_back: bool,
-    /// Navigasi daftar dengan Ctrl+J / Ctrl+K (ala Vim).
     pub vim_nav: bool,
-    /// Sertakan hasil file di pencarian utama (tanpa membuka "Search Files").
     pub include_files: bool,
-    /// Jumlah maksimum hasil file yang digabung ke pencarian utama.
     pub file_results: u32,
-    /// "system" | "light" | "dark".
     pub theme: String,
-    /// Warna aksen (hex `#rrggbb`) untuk sorotan, tombol aktif, dan switch.
     pub accent: String,
-    /// Mesin pencari default untuk "Quick Web Search" (kueri berakhiran `?`).
     pub search_engine: String,
-    /// Optional absolute path to a separately installed omniget-cli.exe.
     pub omniget_cli_path: String,
 }
 
@@ -79,7 +55,6 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Muat dari disk; nilai hilang/rusak jatuh ke default.
     pub fn load() -> Self {
         let mut s = fs::read(settings_path())
             .ok()
@@ -89,17 +64,14 @@ impl Settings {
         s
     }
 
-    /// Persist settings atomically, reporting failures without deleting the old file.
     pub fn save(&self) -> Result<(), String> {
         self.save_to(settings_path())
     }
 
-    /// Save to an explicit path without accessing the production settings directory.
     pub fn save_to(&self, path: impl AsRef<Path>) -> Result<(), String> {
         self.save_to_with_writer(path.as_ref(), |file, bytes| file.write_all(bytes))
     }
 
-    // Inject only the write step so tests can simulate partial disk failures safely.
     fn save_to_with_writer(
         &self,
         path: &Path,
@@ -118,8 +90,6 @@ impl Settings {
                 .map_err(|error| format!("Could not create the settings directory: {error}"))?;
         }
 
-        // Each writer exclusively creates its own same-directory temporary file.
-        // Retry collisions with stale files without touching another writer's data.
         let (temporary, mut file) = loop {
             let mut name = filename.to_os_string();
             name.push(format!(
@@ -144,9 +114,7 @@ impl Settings {
         };
 
         let result = write(&mut file, &bytes).and_then(|()| file.sync_all());
-        // Close before rename or cleanup, including after partial writes on Windows.
         drop(file);
-        // Retries transient Windows lock errors instead of discarding the save.
         let result = result.and_then(|()| crate::fsutil::replace(&temporary, path));
         if let Err(error) = result {
             let _ = fs::remove_file(&temporary);
@@ -157,7 +125,6 @@ impl Settings {
         Ok(())
     }
 
-    /// Jaga semua nilai dalam rentang yang didukung UI.
     pub fn normalize(&mut self) {
         self.omniget_cli_path = self.omniget_cli_path.trim().to_owned();
         if self.omniget_cli_path.len() > 32768
@@ -176,7 +143,6 @@ impl Settings {
         if self.window_mode != "compact" {
             self.window_mode = "expanded".into();
         }
-        // Awalan emoji harus satu karakter yang tidak kosong.
         let prefix: String = self.emoji_prefix.trim().chars().take(1).collect();
         self.emoji_prefix = if prefix.is_empty() {
             ":".into()
@@ -187,15 +153,12 @@ impl Settings {
         if !matches!(self.theme.as_str(), "light" | "dark") {
             self.theme = "system".into();
         }
-        // Aksen harus hex #rrggbb yang valid; kalau tidak, kembali ke oranye Sunny.
         self.accent = normalize_hex_color(&self.accent).unwrap_or_else(|| "#f08c28".into());
-        // Mesin pencari tak dikenal kembali ke Google, supaya kueri `?` tetap jalan.
         if crate::websearch::engine_by_id(&self.search_engine).id != self.search_engine {
             self.search_engine = "google".into();
         }
     }
 
-    /// Tinggi jendela (logical px) untuk mode yang aktif.
     pub fn window_height(&self) -> f64 {
         if self.window_mode == "compact" {
             356.0
@@ -205,8 +168,6 @@ impl Settings {
     }
 }
 
-/// Validasi warna hex `#rrggbb` (atau `#rgb`) dan kembalikan bentuk kanonik
-/// `#rrggbb` huruf kecil. `None` bila bukan warna yang sah.
 pub fn normalize_hex_color(input: &str) -> Option<String> {
     let s = input.trim().trim_start_matches('#');
     let expanded = match s.len() {
@@ -220,7 +181,6 @@ pub fn normalize_hex_color(input: &str) -> Option<String> {
     Some(format!("#{}", expanded.to_ascii_lowercase()))
 }
 
-/// Pecah `#rrggbb` menjadi komponen `(r, g, b)`.
 pub fn hex_to_rgb(hex: &str) -> Option<(u8, u8, u8)> {
     let s = normalize_hex_color(hex)?;
     let r = u8::from_str_radix(&s[1..3], 16).ok()?;
@@ -444,8 +404,6 @@ mod tests {
             .open(&path)
             .expect("lock only the isolated destination");
 
-        // Release the lock after the first rename attempt has failed, so the save
-        // has to survive a transient error instead of reporting failure.
         let unlocked = std::thread::scope(|scope| {
             let handle = scope.spawn(|| {
                 std::thread::sleep(Duration::from_millis(12));
@@ -527,15 +485,10 @@ mod search_engine_tests {
     }
 }
 
-// The Settings window offers a per-row "Reset to default" from a single table in
-// `apps/sunny/ui/main.js`. That table is the UI's copy of the shipped values, so
-// it must not drift from `Settings::default()`.
 #[cfg(test)]
 mod reset_defaults_tests {
     use super::*;
 
-    /// The `SETTINGS_DEFAULTS = { ... }` block from the settings UI, as
-    /// (field, JSON value) pairs.
     fn ui_reset_defaults() -> Vec<(String, serde_json::Value)> {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/sunny/ui/main.js");
@@ -597,7 +550,6 @@ mod reset_defaults_tests {
         }
     }
 
-    /// Fields that deliberately get no per-row reset, with the reason.
     const NOT_RESETTABLE: [(&str, &str); 3] = [
         (
             "hotkey",
@@ -627,8 +579,6 @@ mod reset_defaults_tests {
                 "{field} must not be resettable: {reason}"
             );
         }
-        // Every remaining field is covered, so adding a setting forces a
-        // decision: give it a default here, or add it to NOT_RESETTABLE.
         for field in all_fields.keys() {
             if NOT_RESETTABLE.iter().any(|(name, _)| name == field) {
                 continue;
@@ -643,8 +593,6 @@ mod reset_defaults_tests {
 
     #[test]
     fn every_reset_default_is_a_value_normalize_keeps() {
-        // A default that normalize() would rewrite would make the row show a
-        // reset button that never disappears.
         let mut settings = Settings::default();
         settings.normalize();
         assert_eq!(

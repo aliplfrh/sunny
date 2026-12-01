@@ -1,4 +1,3 @@
-// Tests launcher reopen behavior without opening windows or sending desktop keys.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -84,7 +83,6 @@ test("a delayed response from the old query cannot overwrite a reopened launcher
       suggestions: [{ name: "Fresh application", path: "fresh", kind: "app" }],
     });
   context.invoke = (command) => {
-    // The old query is still awaiting its calculator result when the launcher reopens.
     if (command === "calc") return new Promise((resolve) => { resolveOldSearch = resolve; });
     if (command === "search_apps") {
       return Promise.resolve([{ item: { name: "Stale result", path: "stale" }, score: 1 }]);

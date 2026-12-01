@@ -1,5 +1,3 @@
-//! Test bridge: validate actual frontend activation arguments with the Rust parser.
-//! Never opens a browser or performs network access.
 use serde::Deserialize;
 use std::io::{self, Read};
 

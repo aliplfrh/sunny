@@ -1,8 +1,3 @@
-//! Lorem ipsum generator for the launcher.
-//!
-//! Deterministic and dependency-free: the same seed always produces the same
-//! text, so a query can be re-run and copied again without surprises.
-
 const WORDS: [&str; 60] = [
     "lorem",
     "ipsum",
@@ -66,8 +61,6 @@ const WORDS: [&str; 60] = [
     "anim",
 ];
 
-/// Opening sentence every Lorem ipsum text starts with, kept intact so the
-/// output is recognisable.
 const OPENING: [&str; 18] = [
     "Lorem",
     "ipsum",
@@ -107,14 +100,10 @@ impl Unit {
     }
 }
 
-/// Upper bound on generated text so a typo such as `lorem 999999 words`
-/// cannot block the UI thread or allocate wildly.
 const MAX_WORDS: usize = 500;
 const MAX_SENTENCE_WORDS: usize = 12;
 const PARAGRAPH_SENTENCES: usize = 4;
 
-/// Parse `lorem 3 paragraphs`, `lorem 5 sentences`, `lorem 20 words`, or a bare
-/// `lorem` (one paragraph). Returns the amount and the requested unit.
 pub fn parse_query(query: &str) -> Option<(usize, Unit)> {
     let mut parts = query.split_whitespace();
     let first = parts.next()?;
@@ -129,12 +118,10 @@ pub fn parse_query(query: &str) -> Option<(usize, Unit)> {
             let value = amount.parse::<usize>().ok().filter(|n| *n > 0)?;
             Unit::parse(unit).map(|unit| (value, unit))
         }
-        // Anything longer is a different intent; do not guess.
         _ => None,
     }
 }
 
-/// Generate text for a parsed request.
 pub fn generate(amount: usize, unit: Unit) -> String {
     match unit {
         Unit::Words => words(amount),
@@ -147,7 +134,6 @@ pub fn generate(amount: usize, unit: Unit) -> String {
     }
 }
 
-/// Convenience for the launcher: `None` when the query is not a lorem request.
 pub fn evaluate(query: &str) -> Option<String> {
     let (amount, unit) = parse_query(query)?;
     Some(generate(amount, unit))
@@ -175,7 +161,7 @@ fn sentences(count: usize) -> String {
     let mut out = Vec::with_capacity(count);
     let mut cursor = 0usize;
     for i in 0..count {
-        let len = 8 + (i % 5); // 8..12 words, stable without an RNG
+        let len = 8 + (i % 5);
         let mut sentence: Vec<&str> = Vec::with_capacity(len);
         if i == 0 {
             for word in OPENING.iter().take(len.min(OPENING.len())) {
@@ -189,7 +175,6 @@ fn sentences(count: usize) -> String {
         }
         let mut text = sentence.join(" ");
         text.push('.');
-        // Capitalise the first character of every sentence.
         let mut chars = text.chars();
         if let Some(first) = chars.next() {
             text = format!("{}{}", first.to_uppercase(), chars.as_str());
@@ -262,7 +247,6 @@ mod tests {
     #[test]
     fn output_is_bounded_so_a_huge_request_cannot_stall_the_launcher() {
         for unit in [Unit::Words, Unit::Sentences, Unit::Paragraphs] {
-            // Modest red-case size so the old unbounded generator cannot exhaust RAM.
             let text = generate(1_000, unit);
             assert!(text.split_whitespace().count() <= MAX_WORDS, "{unit:?}");
         }

@@ -1,6 +1,5 @@
 use qrcode::{EcLevel, QrCode};
 
-/// Encode locally; keep the input exact so the scanned text matches what was typed.
 pub fn encode(text: &str) -> Result<Vec<Vec<bool>>, String> {
     if text.trim().is_empty() {
         return Err("Type text or a URL to generate a QR code.".to_string());
@@ -22,7 +21,6 @@ pub fn encode(text: &str) -> Result<Vec<Vec<bool>>, String> {
         .collect())
 }
 
-/// Build a crisp black/white RGBA image, including a four-module quiet zone.
 pub fn rgba(modules: &[Vec<bool>]) -> (usize, Vec<u8>) {
     const SCALE: usize = 4;
     const QUIET: usize = 4;

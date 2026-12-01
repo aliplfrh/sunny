@@ -1,9 +1,5 @@
-//! Optional installed OmniGet CLI. Never starts a shell, browser, or GUI app.
-
 use std::path::{Path, PathBuf};
 
-/// A local drive path to an existing file. Rejects relative paths, UNC shares,
-/// and anything the CLI runner would refuse, so every caller agrees on one rule.
 pub fn is_local_file(path: &Path) -> bool {
     path.is_absolute() && !path.to_string_lossy().starts_with(r"\\") && path.is_file()
 }
@@ -16,7 +12,6 @@ fn valid_cli(path: &Path) -> bool {
             .unwrap_or(false)
 }
 
-/// Every folder that may hold OmniGet binaries, in search order.
 fn search_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|value| std::env::split_paths(&value).collect())
@@ -57,7 +52,6 @@ pub fn find_cli(configured: &str) -> Option<PathBuf> {
         .find(|path| valid_cli(path))
 }
 
-/// Sunny-owned CLI location; downloaded only by an explicit Settings action.
 pub fn managed_cli_path() -> Option<PathBuf> {
     Some(
         PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
@@ -68,8 +62,6 @@ pub fn managed_cli_path() -> Option<PathBuf> {
     )
 }
 
-/// Presence checks only: never execute tools or trigger upstream downloads here.
-/// OmniGet may also have custom binary overrides; this list is advisory.
 pub fn missing_download_tools() -> Vec<String> {
     let dirs = search_dirs();
     let found = |name: &str| dirs.iter().any(|dir| dir.join(name).is_file());
@@ -176,7 +168,6 @@ mod process {
         Ok(process)
     }
 
-    /// Bounded line reads, including a provider that never writes a newline.
     fn read_line(reader: &mut impl BufRead) -> std::io::Result<Option<String>> {
         let mut bytes = Vec::new();
         loop {
@@ -244,7 +235,6 @@ mod process {
         let diagnostics = std::thread::Builder::new()
             .name("omniget-diagnostics".into())
             .spawn(move || {
-                // Drain but do not log/store diagnostics: they can contain URL tokens.
                 let _ = std::io::copy(
                     &mut BufReader::new(stderr).take(u64::MAX),
                     &mut std::io::sink(),
@@ -287,7 +277,6 @@ mod process {
                 Err(_) => break Err("Could not check the OmniGet process.".into()),
             }
         };
-        // Kill descendants before joining readers: subprocesses can inherit pipes.
         drop(process);
         let mut output_valid = true;
         for line in receive {
@@ -481,8 +470,6 @@ mod tests {
     fn every_search_folder_is_absolute_and_shared_by_both_checks() {
         let dirs = search_dirs();
         assert!(dirs.iter().all(|dir| dir.is_absolute()));
-        // Both discovery and the advisory check read the same list, so a folder
-        // added for one is never silently missing from the other.
         let missing = missing_download_tools();
         for label in &missing {
             assert!(!label.is_empty());

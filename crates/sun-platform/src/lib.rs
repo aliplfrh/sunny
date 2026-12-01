@@ -1,9 +1,3 @@
-//! Sunny platform abstractions (Windows-first).
-//!
-//! - `extract_icon_png`: ekstrak ikon asli aplikasi (menyelesaikan shortcut .lnk
-//!   ke target-nya, sama seperti Explorer) → PNG RGBA.
-//!   Konsepnya padanan penanganan ikon app service vicinae.
-
 mod win_space;
 pub use win_space::{is_win_space, WinSpaceObserver};
 
@@ -12,8 +6,6 @@ pub use autostart::set_autostart;
 
 pub mod omniget;
 
-/// Wait for DWM to finish composing a hide/move before capturing the desktop.
-/// Call only from a background capture thread, never from the window event loop.
 #[cfg(windows)]
 pub fn flush_desktop_compositor() {
     // SAFETY: DwmFlush has no pointer or handle preconditions; failure merely
@@ -34,9 +26,6 @@ mod windows_imp {
     use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
     use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
 
-    /// Resolve target sebuah shortcut `.lnk` (path executable aslinya).
-    /// Dipakai agar ikon diambil dari aplikasi target, bukan dari file `.lnk`
-    /// yang selalu membawa overlay panah shortcut.
     pub fn resolve_lnk_target(lnk: &str) -> Option<String> {
         use windows::core::Interface;
         use windows::Win32::System::Com::{
@@ -47,7 +36,6 @@ mod windows_imp {
 
         let wide: Vec<u16> = lnk.encode_utf16().chain(std::iter::once(0)).collect();
         unsafe {
-            // Panggilan dari thread background; abaikan bila COM sudah di-init.
             let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let should_uninit = hr.is_ok();
             let result = (|| -> Option<String> {
@@ -71,8 +59,6 @@ mod windows_imp {
         }
     }
 
-    /// Path lengkap ke executable/shortcut .lnk → PNG bytes (RGBA), None bila gagal.
-    /// Untuk `.lnk`, ikon diambil dari target agar overlay panah shortcut hilang.
     pub fn extract_icon_png(path: &str) -> Option<Vec<u8>> {
         let is_lnk = path.to_ascii_lowercase().ends_with(".lnk");
         let icon_source = if is_lnk {
@@ -119,7 +105,7 @@ mod windows_imp {
             unsafe {
                 let _ = DeleteObject(ii.hbmMask.into());
             }
-            return None; // ikon mono — jarang di Windows modern; skip
+            return None;
         }
 
         let result = (|| unsafe {
@@ -140,7 +126,6 @@ mod windows_imp {
         hdc: windows::Win32::Graphics::Gdi::HDC,
         hbm: windows::Win32::Graphics::Gdi::HBITMAP,
     ) -> Option<Vec<u8>> {
-        // 1) Interogasi dimensi
         let mut bmi = BITMAPINFO::default();
         bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
         if GetDIBits(hdc, hbm, 0, 0, None, &mut bmi, DIB_RGB_COLORS) == 0 {
@@ -152,9 +137,8 @@ mod windows_imp {
             return None;
         }
 
-        // 2) Salin sebagai 32bpp top-down
         bmi.bmiHeader.biBitCount = 32;
-        bmi.bmiHeader.biCompression = BI_RGB.0; // BI_RGB == 0
+        bmi.bmiHeader.biCompression = BI_RGB.0;
         bmi.bmiHeader.biHeight = -(bmi.bmiHeader.biHeight.abs());
         let mut buf = vec![0u8; w * h * 4];
         let n = GetDIBits(
@@ -170,7 +154,6 @@ mod windows_imp {
             return None;
         }
 
-        // 3) BGRA → RGBA; deteksi alpha kosong (ikon tanpa alpha channel)
         let mut has_alpha = false;
         for px in buf.chunks_exact_mut(4) {
             if px[3] != 0 {
@@ -192,7 +175,6 @@ mod windows_imp {
             rgba.extend_from_slice(&[px[2], px[1], px[0], a]);
         }
 
-        // 4) Enkode PNG
         let mut out = Vec::new();
         {
             let mut encoder = png::Encoder::new(&mut out, w as u32, h as u32);
@@ -208,8 +190,6 @@ mod windows_imp {
         Some(out)
     }
 
-    /// Ambil snapshot area layar (fisik) → PNG RGBA. Dipakai sebagai backdrop
-    /// launcher agar opacity hanya memudarkan background, bukan teks/ikon.
     pub fn capture_screen_png(x: i32, y: i32, w: i32, h: i32) -> Option<Vec<u8>> {
         use windows::Win32::Graphics::Gdi::{
             BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
@@ -249,23 +229,14 @@ mod windows_imp {
 #[cfg(windows)]
 pub use windows_imp::{capture_screen_png, extract_icon_png, resolve_lnk_target};
 
-/// Satu aplikasi Microsoft Store (AppX/MSIX) yang bisa diluncurkan.
 #[derive(Debug, Clone)]
 #[cfg_attr(not(windows), allow(dead_code))]
 pub struct StoreApp {
-    /// Nama tampilan dari manifest (`DisplayName`).
     pub name: String,
-    /// AppUserModelID, mis. `5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App`.
     pub app_id: String,
-    /// Path absolut ke logo `Square44x44Logo` (belum tentu ada).
     pub icon_path: Option<String>,
 }
 
-/// Daftar aplikasi Microsoft Store yang terpasang untuk user saat ini.
-///
-/// Dibaca dari registry AppModel (tidak butuh PowerShell, jadi cepat dan tidak
-/// memunculkan jendela konsol). Hanya paket yang punya `<Application>` dengan
-/// `Executable` yang dianggap bisa diluncurkan.
 #[cfg(windows)]
 pub fn list_store_apps() -> Vec<StoreApp> {
     use winreg::enums::HKEY_CURRENT_USER;
@@ -289,9 +260,6 @@ pub fn list_store_apps() -> Vec<StoreApp> {
         let Ok(xml) = std::fs::read_to_string(&manifest) else {
             continue;
         };
-        // Nama paket penuh: `Name_Version_Arch__PublisherId`. AppUserModelID
-        // memakai *package family name* = `Name_PublisherId`, bukan nama paket
-        // saja — tanpa hash publisher, activation gagal.
         let mut parts = pkg.split('_');
         let Some(pkg_name) = parts.next() else {
             continue;
@@ -302,8 +270,6 @@ pub fn list_store_apps() -> Vec<StoreApp> {
         let family_name = format!("{pkg_name}_{publisher_id}");
         let fallback_name = package_display_name(pkg_name);
         for app in parse_manifest_apps(&xml, &root_folder) {
-            // `ms-resource:` tidak bisa dibaca tanpa MRT Core; pakai nama paket
-            // yang sudah "dibersihkan" supaya hasilnya tetap masuk akal.
             let name = if app.name.starts_with("ms-resource:") {
                 fallback_name.clone()
             } else {
@@ -321,8 +287,6 @@ pub fn list_store_apps() -> Vec<StoreApp> {
     out
 }
 
-/// Nama yang bisa dibaca dari nama paket, mis.
-/// `Microsoft.WindowsCalculator` → `Windows Calculator`.
 #[cfg(windows)]
 fn package_display_name(pkg_name: &str) -> String {
     let tail = pkg_name.rsplit('.').next().unwrap_or(pkg_name);
@@ -349,12 +313,6 @@ struct ManifestApp {
     icon_path: Option<String>,
 }
 
-/// Parser minimal untuk `AppxManifest.xml`.
-///
-/// Manifest memakai namespace XML, jadi parser generik akan merepotkan. Yang
-/// dibutuhkan hanya `<Application Id=...>` beserta `DisplayName` dan
-/// `Square44x44Logo` di dalamnya, sehingga pencarian string sudah cukup dan
-/// tidak menambah dependensi.
 #[cfg(windows)]
 fn parse_manifest_apps(xml: &str, root_folder: &str) -> Vec<ManifestApp> {
     let mut out = Vec::new();
@@ -367,21 +325,16 @@ fn parse_manifest_apps(xml: &str, root_folder: &str) -> Vec<ManifestApp> {
         let block = &tail[..end];
         rest = &tail[end + "</Application>".len()..];
 
-        // Windows marks internal components (File Picker, brokers, etc.) as hidden.
-        // They can have executables but are not user-launchable app-list entries.
         if attr(block, "AppListEntry=").is_some_and(|value| value.eq_ignore_ascii_case("none")) {
             continue;
         }
 
-        // Hanya aplikasi yang punya Executable (bukan sekadar background task).
         if !block.contains("Executable=") {
             continue;
         }
         let Some(id) = attr(block, "Id=") else {
             continue;
         };
-        // DisplayName bisa berupa referensi resource (`ms-resource:...`); pemanggil
-        // yang memutuskan fallback bila tidak bisa ditampilkan apa adanya.
         let name = attr(block, "DisplayName=").unwrap_or_else(|| id.clone());
         let icon_path = attr(block, "Square44x44Logo=").map(|rel| {
             let rel = rel.replace('/', "\\");
@@ -435,7 +388,6 @@ mod manifest_tests {
     }
 }
 
-/// Ambil nilai atribut XML sederhana, mis. `Id="App"` → `App`.
 #[cfg(windows)]
 fn attr(block: &str, key: &str) -> Option<String> {
     let start = block.find(key)? + key.len();
@@ -449,7 +401,6 @@ fn attr(block: &str, key: &str) -> Option<String> {
     Some(body[..end].to_string())
 }
 
-/// Luncurkan aplikasi Microsoft Store lewat AppUserModelID.
 #[cfg(windows)]
 pub fn launch_store_app(app_id: &str) -> Result<(), String> {
     use windows::core::{HSTRING, PCWSTR};
@@ -481,12 +432,6 @@ pub fn launch_store_app(app_id: &str) -> Result<(), String> {
     }
 }
 
-/// Ikon aplikasi Store: pakai file logo dari paket, fallback ke ekstraksi
-/// ikon biasa bila file tidak ada.
-///
-/// Manifest biasanya menunjuk nama dasar (`Assets\AppList.png`) sementara paket
-/// hanya menyimpan varian skala (`AppList.targetsize-256.png`), jadi nama dasar
-/// itu perlu diresolusi dulu.
 #[cfg(windows)]
 pub fn store_app_icon_png(icon_path: Option<&str>) -> Option<Vec<u8>> {
     let path = std::path::Path::new(icon_path?);
@@ -499,7 +444,6 @@ pub fn store_app_icon_png(icon_path: Option<&str>) -> Option<Vec<u8>> {
     }
 }
 
-/// Cari varian logo terbesar yang tersedia untuk nama dasar dari manifest.
 #[cfg(windows)]
 fn resolve_logo_variant(base: &std::path::Path) -> Option<std::path::PathBuf> {
     if base.is_file() {
@@ -509,7 +453,6 @@ fn resolve_logo_variant(base: &std::path::Path) -> Option<std::path::PathBuf> {
     let stem = base.file_stem()?.to_str()?;
     let entries = std::fs::read_dir(dir).ok()?;
 
-    // Pilih skala terbesar; `targetsize-*` = ukuran piksel, `scale-*` = kelipatan.
     let mut best: Option<(u32, std::path::PathBuf)> = None;
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -517,8 +460,6 @@ fn resolve_logo_variant(base: &std::path::Path) -> Option<std::path::PathBuf> {
         let Some(rest) = name.strip_prefix(stem) else {
             continue;
         };
-        // Hanya varian dari file ini (`AppList.targetsize-256.png`), bukan
-        // file lain yang kebetulan berawalan sama.
         let Some(rest) = rest.strip_prefix('.') else {
             continue;
         };
@@ -544,8 +485,6 @@ fn resolve_logo_variant(base: &std::path::Path) -> Option<std::path::PathBuf> {
     best.map(|(_, p)| p)
 }
 
-/// Buka file/folder dengan aplikasi default (Windows `ShellExecuteW`).
-/// Tidak lewat `cmd /C start`, jadi path dengan `&`, `%`, kutip, dsb. aman.
 #[cfg(windows)]
 pub fn shell_open(path: &str) -> Result<(), String> {
     use windows::core::{w, PCWSTR};
@@ -553,8 +492,6 @@ pub fn shell_open(path: &str) -> Result<(), String> {
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
-    // Launch may run on a worker thread. Shell verb handlers are often COM objects,
-    // so give this thread an apartment; only uninitialize when we initialized it.
     let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
     let ret = unsafe {
         ShellExecuteW(
@@ -585,7 +522,6 @@ pub fn shell_open(path: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Copy an RGBA image through the platform clipboard (pixels are owned by the caller).
 #[cfg(windows)]
 pub fn clipboard_set_image(width: usize, height: usize, pixels: Vec<u8>) -> Result<(), String> {
     use std::borrow::Cow;
@@ -606,8 +542,6 @@ pub fn clipboard_set_image(_width: usize, _height: usize, _pixels: Vec<u8>) -> R
     Err("Image clipboard is available on Windows only.".to_string())
 }
 
-/// Nomor urut global clipboard Windows — naik setiap isi clipboard berubah.
-/// Dibandingkan antar-poll untuk mendeteksi perubahan tanpa isi membaca (murah).
 #[cfg(windows)]
 pub fn clipboard_sequence() -> u32 {
     use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
@@ -619,8 +553,6 @@ pub fn clipboard_sequence() -> u32 {
     0
 }
 
-/// Kirim Ctrl+V ke jendela yang sedang aktif (best-effort) —
-/// melengkapi "Paste to active window" ala Raycast setelah memilih entri.
 #[cfg(windows)]
 pub fn send_paste() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -658,7 +590,6 @@ pub fn send_paste() -> bool {
 }
 
 #[cfg(not(windows))]
-/// Platform lain belum diimplementasi di fase ini.
 pub fn extract_icon_png(_path: &str) -> Option<Vec<u8>> {
     None
 }

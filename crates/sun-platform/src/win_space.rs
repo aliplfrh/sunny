@@ -1,6 +1,3 @@
-//! Observe Win+Space without suppressing or synthesizing any keyboard events.
-
-/// The special observer supports exactly Win+Space; other shortcuts use RegisterHotKey.
 pub fn is_win_space(accel: &str) -> bool {
     let parts: Vec<_> = accel.split('+').map(str::trim).collect();
     parts.len() == 2
@@ -11,7 +8,6 @@ pub fn is_win_space(accel: &str) -> bool {
         && parts[1].eq_ignore_ascii_case("space")
 }
 
-/// Only remembers the chord's key state, never text or a history of keystrokes.
 #[derive(Default)]
 struct Gesture {
     windows: u8,
@@ -111,7 +107,6 @@ mod native {
                                     matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN),
                                 )
                             {
-                                // Bounded, nonblocking: no UI, locks, disk IO or waiting here.
                                 let _ = context.press.try_send(());
                             }
                         }
@@ -124,7 +119,6 @@ mod native {
         unsafe { CallNextHookEx(None, code, wparam, lparam) }
     }
 
-    /// Owns one passive observer. Dropping it disables callbacks and removes the hook.
     pub struct WinSpaceObserver {
         thread_id: u32,
         thread: Option<JoinHandle<()>>,

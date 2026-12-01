@@ -1,4 +1,3 @@
-// Sunny — launcher ala Raycast. Port GPL-3.0 dari vicinae ke Rust + Tauri.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use tauri::{Emitter, Manager};
@@ -8,8 +7,6 @@ mod index;
 mod presentation;
 mod version;
 
-/// Toggle window utama: terlihat → sembunyikan; tidak terlihat → tampilkan + fokus input.
-/// (Perbaikan bug: dulu butuh fokus dulu untuk bisa menutup.)
 fn toggle_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         if window.is_visible().unwrap_or(false) || app.state::<WindowShows>().launcher.is_pending()
@@ -22,9 +19,6 @@ fn toggle_main_window(app: &tauri::AppHandle) {
     }
 }
 
-/// Tampilkan + fokus (dipakai toggle & menu tray).
-/// Snapshot desktop diambil SELAGI jendela tersembunyi, sebelum `show`,
-/// sehingga yang tertangkap adalah isi layar di belakang launcher.
 fn show_or_focus_main_window(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -59,10 +53,8 @@ use std::sync::{Arc, Mutex};
 use sun_core::clipboard::{ClipEntry, ClipboardStore};
 use sun_core::settings::Settings;
 
-/// Cache in-memory daftar aplikasi — menghindari disk IO per-tombol (perf fix).
 pub struct AppState(pub index::SnapshotIndex<sun_core::apps::AppEntry>);
 
-/// Preferensi aktif — dimuat saat start, diubah dari panel Settings.
 pub struct SettingsState(pub Mutex<Settings>);
 pub struct SettingsTransactions(pub Mutex<()>);
 
@@ -116,7 +108,6 @@ impl Drop for OmnigetSetupGuard<'_> {
     }
 }
 
-/// RAII ownership: replacing this value removes the passive keyboard observer.
 pub struct WinSpaceState(pub Mutex<Option<sun_platform::WinSpaceObserver>>);
 
 #[derive(Default)]
@@ -127,31 +118,21 @@ pub struct WindowShows {
 
 pub struct LauncherState(pub Mutex<sun_core::launcher::LauncherHistory>);
 
-/// Snapshot desktop di belakang launcher (data URL PNG) untuk backdrop CSS.
 pub struct BackdropState(pub Mutex<Option<String>>);
 
-/// Snapshot desktop di belakang jendela Settings (terpisah dari launcher,
-/// karena area tangkapnya berbeda).
 pub struct SettingsBackdropState(pub Mutex<Option<String>>);
 
-/// Indeks file pengguna + status pembangunan di background.
 pub struct FileIndexState {
     pub files: Mutex<Arc<Vec<sun_core::files::FileEntry>>>,
     pub ready: std::sync::atomic::AtomicBool,
 }
 
-/// Ambil snapshot layar di posisi jendela (harus dipanggil saat jendela
-/// tersembunyi). Hasilnya dipakai CSS sebagai background launcher sehingga
-/// opacity hanya memudarkan background — teks dan ikon tetap pekat.
 fn capture_window_backdrop(app: &tauri::AppHandle, label: &str) -> Option<String> {
     let window = app.get_webview_window(label)?;
     if window.is_visible().unwrap_or(true) {
         return None;
     }
     sun_platform::flush_desktop_compositor();
-    // Tauri's client geometry and GDI coordinates are already physical pixels.
-    // Using outer bounds bakes invisible borders into the CSS background and
-    // shifts/stretches it relative to the WebView, especially on scaled displays.
     let pos = window.inner_position().ok()?;
     let size = window.inner_size().ok()?;
     if size.width == 0 || size.height == 0 {
@@ -167,7 +148,6 @@ fn capture_window_backdrop(app: &tauri::AppHandle, label: &str) -> Option<String
     ))
 }
 
-/// Ubah ukuran jendela sesuai mode (Compact/Expanded) lalu pusatkan kembali.
 fn apply_window_mode(app: &tauri::AppHandle, settings: &Settings) {
     if let Some(window) = app.get_webview_window("main") {
         let target_w = 720.0;
@@ -187,7 +167,6 @@ fn apply_window_mode(app: &tauri::AppHandle, settings: &Settings) {
     }
 }
 
-/// Tampilkan/sembunyikan ikon tray tanpa membangun ulang.
 fn apply_tray(app: &tauri::AppHandle, visible: bool) {
     if let Some(tray) = app.tray_by_id("main-tray") {
         let _ = tray.set_visible(visible);
@@ -204,11 +183,6 @@ fn app_version(app: tauri::AppHandle) -> version::VersionInfo {
     version::VersionInfo::current(&app.package_info().version.to_string())
 }
 
-/// Indeks aplikasi lengkap: shortcut Start Menu + aplikasi Microsoft Store.
-///
-/// Lapisan platform membaca manifest AppX dan menyediakan isi logo; konversi ke
-/// tipe netral (`StoreAppInput`) terjadi di sini supaya `sun-core` tetap tidak
-/// bergantung pada `sun-platform`.
 fn load_app_index() -> Vec<sun_core::apps::AppEntry> {
     let shortcuts = sun_core::apps::scan_installed_apps();
     let store = sun_platform::list_store_apps()
@@ -222,7 +196,6 @@ fn load_app_index() -> Vec<sun_core::apps::AppEntry> {
     sun_core::apps::shell_apps(sun_core::apps::merge_store_apps(shortcuts, store))
 }
 
-/// Run disk/OS work on a standard background thread without blocking the command loop.
 async fn background<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -230,8 +203,6 @@ async fn background<T: Send + 'static>(
     std::thread::Builder::new()
         .name("sunny-command".into())
         .spawn(move || {
-            // A panic would otherwise drop the sender and leave the UI waiting
-            // forever without an answer, so turn it into a visible error.
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
                 .unwrap_or_else(|panic| {
                     let detail = panic
@@ -255,21 +226,17 @@ fn app_index(app: &tauri::AppHandle) -> Result<Arc<Vec<sun_core::apps::AppEntry>
     app.state::<AppState>().0.get_or_init(load_app_index)
 }
 
-/// Application cache, with initial scanning off the UI thread.
 #[tauri::command]
 async fn list_apps(app: tauri::AppHandle) -> Result<Vec<sun_core::apps::AppEntry>, String> {
     background(move || Ok(app_index(&app)?.as_ref().clone())).await
 }
 
-/// Pencarian fuzzy terhadap aplikasi (memakai cache, tanpa IO).
 #[tauri::command]
 async fn search_apps(
     query: String,
     app: tauri::AppHandle,
 ) -> Result<Vec<sun_core::search::Ranked<sun_core::apps::AppEntry>>, String> {
     background(move || {
-        // Usage only breaks ties; the launcher history lock is held briefly and
-        // never across an await, and its numbers stay out of the payload.
         let state = app.state::<LauncherState>();
         let mut hits = {
             let history = state.0.lock().map_err(|_| "Launcher history unavailable")?;
@@ -277,7 +244,6 @@ async fn search_apps(
                 history.usage_count(path)
             })
         };
-        // Icons dominate the payload; only the best matches are ever rendered.
         hits.truncate(60);
         Ok(hits)
     })
@@ -314,7 +280,6 @@ async fn app_set_favorite(
     .await
 }
 
-/// Count only a successful launch of an indexed application, never a file-search open.
 #[tauri::command]
 async fn run_app(app: tauri::AppHandle, path: String) -> Result<(), String> {
     background(move || {
@@ -323,8 +288,6 @@ async fn run_app(app: tauri::AppHandle, path: String) -> Result<(), String> {
             return Err("This application is no longer in the app index".into());
         }
         launching_app(&path)?;
-        // The application is already open; a history write failure must not be
-        // reported as a launch failure (that would invite a duplicate launch).
         if let Ok(mut history) = app.state::<LauncherState>().0.lock() {
             if let Err(error) = history.record_launch(&path) {
                 let _ = app.emit_to(
@@ -339,7 +302,6 @@ async fn run_app(app: tauri::AppHandle, path: String) -> Result<(), String> {
     .await
 }
 
-/// Tutup (sembunyikan) jendela — dipanggil frontend (tombol Esc).
 #[tauri::command]
 fn hide_main_window(app: tauri::AppHandle) {
     app.state::<WindowShows>().launcher.cancel();
@@ -348,28 +310,21 @@ fn hide_main_window(app: tauri::AppHandle) {
     }
 }
 
-/// Hasil kalkulator (None bila kueri bukan ekspresi valid).
 #[tauri::command]
 fn calc(query: String) -> Option<String> {
     sun_core::calc::evaluate(&query)
 }
 
-/// Lorem ipsum text (None bila kueri bukan permintaan lorem).
 #[tauri::command]
 fn lorem(query: String) -> Option<String> {
     sun_core::lorem::evaluate(&query)
 }
 
-/// Mesin pencari yang tersedia untuk Quick Web Search.
 #[tauri::command]
 fn search_engines() -> Vec<sun_core::websearch::SearchEngine> {
     sun_core::websearch::default_engines()
 }
 
-/// Buka hasil Quick Web Search di browser default.
-///
-/// Sunny sendiri tidak melakukan permintaan jaringan: URL dirender di sini lalu
-/// dibuka lewat handler default Windows, jadi mesin pencari yang dihubungi.
 #[tauri::command]
 async fn web_search(query: String, engine_id: String) -> Result<String, String> {
     let engine = sun_core::websearch::engine_by_id(&engine_id);
@@ -392,7 +347,6 @@ async fn web_search(query: String, engine_id: String) -> Result<String, String> 
     .await
 }
 
-/// Copy text to the clipboard (fallback when the WebView clipboard API fails).
 #[tauri::command]
 async fn copy_to_clipboard(text: String) -> Result<(), String> {
     background(move || {
@@ -405,13 +359,11 @@ async fn copy_to_clipboard(text: String) -> Result<(), String> {
     .await
 }
 
-/// Generate a QR matrix locally. No URL or input leaves Sunny.
 #[tauri::command]
 async fn qr_generate(text: String) -> Result<Vec<Vec<bool>>, String> {
     background(move || sun_core::qr::encode(&text)).await
 }
 
-/// Copy the generated QR as an opaque RGBA image to the Windows clipboard.
 #[tauri::command]
 async fn qr_copy(text: String) -> Result<(), String> {
     background(move || {
@@ -463,9 +415,6 @@ fn emit_omniget_setup(app: &tauri::AppHandle, message: &'static str, percent: Op
     );
 }
 
-/// `reqwest` is built without a bundled TLS provider, and the updater only
-/// installs one when its own network call runs first. Without this, HTTPS from
-/// any other command panics before connecting.
 fn ensure_tls_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
@@ -482,8 +431,6 @@ fn download_failure(error: &reqwest::Error) -> String {
     }
 }
 
-/// Blocking on purpose: a hard deadline and an unwind boundary keep this thread
-/// from ever leaving a caller without an answer.
 fn fetch_package(progress: &dyn Fn(Option<u8>)) -> Result<Vec<u8>, String> {
     use std::io::Read;
     use sun_core::omniget_setup::{MAX_PACKAGE_BYTES, PACKAGE_URL};
@@ -576,8 +523,6 @@ fn install_cli_package(
     Ok(omniget_installation(&target.to_string_lossy()))
 }
 
-/// Explicit Settings action: fetch only the pinned official CLI, verify its hash,
-/// and atomically install it. No installer, shell, or downloaded program is run.
 #[tauri::command]
 async fn video_setup(app: tauri::AppHandle) -> Result<OmnigetInstallation, String> {
     if !cfg!(all(target_os = "windows", target_arch = "x86_64")) {
@@ -620,7 +565,6 @@ fn emit_video_status(app: &tauri::AppHandle, status: sun_core::video::Status) {
     let _ = app.emit_to("main", "sunny:video-progress", status);
 }
 
-/// Streams one CLI run into the shared job state and always finishes it.
 fn run_download(
     app: tauri::AppHandle,
     path: std::path::PathBuf,
@@ -641,7 +585,6 @@ fn run_download(
     }
 }
 
-/// Download explicitly through the separately installed OmniGet CLI, never a shell.
 #[tauri::command]
 async fn video_start(
     app: tauri::AppHandle,
@@ -705,25 +648,21 @@ async fn video_reveal(app: tauri::AppHandle, id: u64) -> Result<(), String> {
     .await
 }
 
-/// Seluruh riwayat clipboard (terbaru dulu) lengkap dengan metadata.
 #[tauri::command]
 fn clip_history(store: tauri::State<'_, ClipboardStore>) -> Vec<ClipEntry> {
     store.snapshot()
 }
 
-/// Status pause watcher clipboard (ala "Pause clipboard" Raycast).
 #[tauri::command]
 fn clip_pause_state(store: tauri::State<'_, ClipboardStore>) -> bool {
     store.is_paused()
 }
 
-/// Toggle pause/rekam clipboard. Kembalikan status terbaru.
 #[tauri::command]
 fn clip_toggle_pause(store: tauri::State<'_, ClipboardStore>) -> bool {
     store.toggle_pause()
 }
 
-/// Remove one clipboard entry and persist the change.
 #[tauri::command]
 fn clip_delete(
     id: u64,
@@ -743,8 +682,6 @@ fn clip_delete(
     Ok(deleted)
 }
 
-/// Copy text, hide the launcher so focus returns to the previous window, then
-/// press Ctrl+V. Best effort: if SendInput fails, the text stays copied.
 #[tauri::command]
 async fn paste_to_active_window(app: tauri::AppHandle, text: String) -> Result<(), String> {
     {
@@ -758,7 +695,6 @@ async fn paste_to_active_window(app: tauri::AppHandle, text: String) -> Result<(
         let _ = window.hide();
     }
     background(move || {
-        // Give the OS time to move focus back before sending Ctrl+V.
         std::thread::sleep(std::time::Duration::from_millis(220));
         let _ = sun_platform::send_paste();
         Ok(())
@@ -766,25 +702,21 @@ async fn paste_to_active_window(app: tauri::AppHandle, text: String) -> Result<(
     .await
 }
 
-/// Dataset emoji penuh (dicache khusus backend; disaring di frontend).
 #[tauri::command]
 fn emoji_all() -> &'static [sun_core::emoji::EmojiItem] {
     sun_core::emoji::all()
 }
 
-/// Snapshot desktop terakhir (data URL PNG) untuk backdrop launcher.
 #[tauri::command]
 fn backdrop_get(state: tauri::State<'_, BackdropState>) -> Option<String> {
     state.0.lock().unwrap().clone()
 }
 
-/// Backdrop khusus jendela Settings (area tangkapnya berbeda dari launcher).
 #[tauri::command]
 fn settings_backdrop_get(state: tauri::State<'_, SettingsBackdropState>) -> Option<String> {
     state.0.lock().unwrap().clone()
 }
 
-/// Cari file/folder di indeks pengguna (fuzzy, seperti "Search Files" Raycast).
 #[tauri::command]
 async fn search_files(
     query: String,
@@ -806,7 +738,6 @@ async fn search_files(
     .await
 }
 
-/// Bangun ulang indeks file di background (dipakai tombol "Rebuild").
 #[tauri::command]
 fn rebuild_file_index(app: tauri::AppHandle) {
     use std::sync::atomic::Ordering;
@@ -835,20 +766,17 @@ fn rebuild_file_index(app: tauri::AppHandle) {
     });
 }
 
-/// Buka file dengan aplikasi default (ShellExecuteW; aman untuk semua nama file).
 #[tauri::command]
 async fn open_path(path: String) -> Result<(), String> {
     background(move || sun_platform::shell_open(&path)).await
 }
 
-/// Tampilkan file terpilih di File Explorer (ala "Show in Finder").
 #[tauri::command]
 fn reveal_path(path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        // Perhatikan: /select, dan path harus satu argumen (boleh ada spasi).
         std::process::Command::new("explorer.exe")
             .arg(format!("/select,{path}"))
             .creation_flags(CREATE_NO_WINDOW)
@@ -870,7 +798,6 @@ fn reveal_path(path: String) -> Result<(), String> {
     }
 }
 
-/// Buka jendela Settings terpisah (ala Raycast) dan sembunyikan launcher.
 #[tauri::command]
 fn settings_open(app: tauri::AppHandle) {
     let Some(settings) = app.get_webview_window("settings") else {
@@ -880,7 +807,6 @@ fn settings_open(app: tauri::AppHandle) {
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.hide();
     }
-    // Never capture Settings into its own backdrop when it is already open.
     if settings.is_visible().unwrap_or(false) {
         let _ = settings.unminimize();
         let _ = settings.set_focus();
@@ -907,7 +833,6 @@ fn settings_open(app: tauri::AppHandle) {
     });
 }
 
-/// Tutup jendela Settings (dipanggil dari tombol Esc / back).
 #[tauri::command]
 fn settings_close(app: tauri::AppHandle) {
     app.state::<WindowShows>().settings.cancel();
@@ -916,11 +841,6 @@ fn settings_close(app: tauri::AppHandle) {
     }
 }
 
-// ── Auto-update ────────────────────────────────────────────────────────────
-// Memakai tauri-plugin-updater. Endpoint & public key ada di tauri.conf.json;
-// artefak rilis ditandatangani dengan kunci privat yang sama.
-
-/// Ringkasan rilis baru yang dikirim ke UI.
 #[derive(serde::Serialize)]
 struct UpdateInfo {
     version: String,
@@ -929,7 +849,6 @@ struct UpdateInfo {
     date: Option<String>,
 }
 
-/// Cek apakah ada versi lebih baru di endpoint updater.
 #[tauri::command]
 async fn update_check(app: tauri::AppHandle) -> Result<Option<UpdateInfo>, String> {
     use tauri_plugin_updater::UpdaterExt;
@@ -943,8 +862,6 @@ async fn update_check(app: tauri::AppHandle) -> Result<Option<UpdateInfo>, Strin
     }))
 }
 
-/// Unduh + pasang pembaruan, lalu keluar agar installer bisa mengganti biner.
-/// Progres dikirim ke UI lewat event `sunny:update-progress`.
 #[tauri::command]
 async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
@@ -976,23 +893,19 @@ async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
 
-    // Di Windows installer sudah dijalankan dan proses ini akan ditutup.
     Ok(())
 }
 
-/// Preferensi tersimpan (dipakai UI saat panel Settings dibuka).
 #[tauri::command]
 fn settings_get(state: tauri::State<'_, SettingsState>) -> Settings {
     state.0.lock().unwrap().clone()
 }
 
-/// Kembalikan semua setelan ke default pabrik lalu simpan.
 #[tauri::command]
 async fn settings_reset(app: tauri::AppHandle) -> Result<Settings, String> {
     background(move || persist_settings(&app, Settings::default())).await
 }
 
-/// Lokasi folder setelan (untuk tombol "Open settings folder").
 #[tauri::command]
 fn settings_dir() -> String {
     let base = std::env::var("LOCALAPPDATA")
@@ -1000,9 +913,6 @@ fn settings_dir() -> String {
     format!("{base}\\Sunny")
 }
 
-/// Terapkan hanya efek visual (ukuran jendela) — dipakai saat slider/stepper
-/// digeser, belum menyimpan ke disk. Opacity kini murni CSS (background-only),
-/// jadi UI langsung mengubah `--bg-tint` tanpa perlu round-trip backend.
 #[tauri::command]
 fn settings_preview(app: tauri::AppHandle, settings: Settings) {
     let mut s = settings;
@@ -1010,7 +920,6 @@ fn settings_preview(app: tauri::AppHandle, settings: Settings) {
     apply_window_mode(&app, &s);
 }
 
-/// Win+Space is observed, never intercepted; Windows keeps its language shortcut.
 fn register_hotkey(app: &tauri::AppHandle, accel: &str) -> Result<(), String> {
     if sun_platform::is_win_space(accel) {
         let state = app.state::<WinSpaceState>();
@@ -1019,9 +928,7 @@ fn register_hotkey(app: &tauri::AppHandle, accel: &str) -> Result<(), String> {
             let handle = app.clone();
             *observer = Some(sun_platform::WinSpaceObserver::start(move || {
                 let target = handle.clone();
-                // Queue window work only after the physical chord is fully released.
                 let _ = handle.run_on_main_thread(move || {
-                    // Ignore queued notifications after changing to another shortcut.
                     let active = target
                         .state::<SettingsState>()
                         .0
@@ -1053,14 +960,12 @@ fn register_hotkey(app: &tauri::AppHandle, accel: &str) -> Result<(), String> {
     }
 }
 
-/// Register the replacement first, preserving the working shortcut on failure.
 fn replace_hotkey(app: &tauri::AppHandle, previous: &str, next: &str) -> Result<(), String> {
     if previous == next
         || (sun_platform::is_win_space(previous) && sun_platform::is_win_space(next))
     {
         return Ok(());
     }
-    // Accelerator strings can differ in case/alias while referring to the same key.
     if !sun_platform::is_win_space(previous) && !sun_platform::is_win_space(next) {
         let old = previous
             .parse::<tauri_plugin_global_shortcut::Shortcut>()
@@ -1082,7 +987,6 @@ fn replace_hotkey(app: &tauri::AppHandle, previous: &str, next: &str) -> Result<
             .and_then(|mut s| s.take());
         drop(old);
     } else if let Err(error) = app.global_shortcut().unregister(previous) {
-        // Do not leave two bindings active when unregistering the previous one fails.
         if sun_platform::is_win_space(next) {
             let old = app
                 .state::<WinSpaceState>()
@@ -1099,7 +1003,6 @@ fn replace_hotkey(app: &tauri::AppHandle, previous: &str, next: &str) -> Result<
     Ok(())
 }
 
-/// Undo a hotkey change, reporting when the old shortcut could not be restored.
 fn restore_hotkey(app: &tauri::AppHandle, previous: &str, applied: &str, error: String) -> String {
     match replace_hotkey(app, applied, previous) {
         Ok(()) => error,
@@ -1109,15 +1012,12 @@ fn restore_hotkey(app: &tauri::AppHandle, previous: &str, applied: &str, error: 
     }
 }
 
-/// Simpan + terapkan seluruh setelan (hotkey, tray, autostart, opacity, mode).
 #[tauri::command]
 async fn settings_update(app: tauri::AppHandle, settings: Settings) -> Result<Settings, String> {
     background(move || persist_settings(&app, settings)).await
 }
 
 fn persist_settings(app: &tauri::AppHandle, mut next: Settings) -> Result<Settings, String> {
-    // Serialize complete transactions across both windows, without holding the
-    // SettingsState lock while native window operations are marshalled to the UI.
     let transactions = app.state::<SettingsTransactions>();
     let _transaction = transactions
         .0
@@ -1135,7 +1035,6 @@ fn persist_settings(app: &tauri::AppHandle, mut next: Settings) -> Result<Settin
         }
     }
     if let Err(error) = next.save() {
-        // Restore native state before reporting; a failed rollback is surfaced too.
         let mut error = error;
         if next.open_at_login != current.open_at_login {
             if let Err(rollback) = sun_platform::set_autostart(current.open_at_login) {
@@ -1153,12 +1052,6 @@ fn persist_settings(app: &tauri::AppHandle, mut next: Settings) -> Result<Settin
     Ok(next)
 }
 
-/// Luncurkan aplikasi.
-///
-/// - Shortcut `.lnk` / path biasa → `ShellExecuteW` (handler default Windows).
-/// - AppUserModelID (`Publisher.Nama_cv...!App`) → activation manager Microsoft
-///   Store. Bentuknya khas: ada `!` dan tidak ada pemisah path, jadi tidak
-///   mungkin tertukar dengan path file.
 fn launching_app(path: &str) -> Result<(), String> {
     if path.contains('!') && !path.contains('\\') && !path.contains('/') {
         return sun_platform::launch_store_app(path);
@@ -1172,8 +1065,6 @@ fn is_autostart_launch(arguments: &[String]) -> bool {
 
 fn main() {
     tauri::Builder::default()
-        // Single-instance HARUS plugin pertama: mencegah dua proses menulis
-        // settings.json bersamaan (penyebab setelan tampak "tidak tersimpan").
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if !is_autostart_launch(&argv) {
                 show_or_focus_main_window(app);
@@ -1255,24 +1146,17 @@ fn main() {
             use tauri::menu::MenuBuilder;
             use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-            // HTTPS commands need a process-wide TLS provider (see ensure_tls_provider).
             ensure_tls_provider();
 
-            // ── Setelan aktif (sudah dimuat sebelum window dibuat) ──
             let active = app.state::<SettingsState>().0.lock().unwrap().clone();
 
-            // Saved intent alone does not prove the Run entry exists. Repair a missing
-            // entry or old executable path after install/update on every application start.
             if let Err(error) = sun_platform::set_autostart(active.open_at_login) {
                 eprintln!("Sunny startup registration: {error}");
             }
 
-            // Saved hotkey first, then the existing Alt+Space fallback. Never
-            // abort startup: the tray can still open Sunny and Settings.
             if register_hotkey(app.handle(), &active.hotkey).is_err() {
                 match register_hotkey(app.handle(), "Alt+Space") {
                     Ok(()) => {
-                        // Keep the in-memory value aligned with the working binding.
                         app.state::<SettingsState>().0.lock().unwrap().hotkey = "Alt+Space".into();
                     }
                     Err(error) => eprintln!(
@@ -1282,9 +1166,6 @@ fn main() {
             }
             apply_window_mode(app.handle(), &active);
 
-            // ── Tray icon: klik kiri toggle, klik kanan menu ──
-            // Ikon brand Sunny (dari logo pack) — dibaca langsung dari bytes
-            // agar tray selalu memakai ikon resmi, bukan fallback bawaan.
             let tray_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png"))
                 .ok()
                 .or_else(|| app.default_window_icon().cloned());
@@ -1327,8 +1208,6 @@ fn main() {
                 apply_tray(app.handle(), active.show_in_tray);
             }
 
-            // Bug 2 yang juga dilaporkan: launcher harus bisa tutup tanpa
-            // harus fokus dulu — klik di luar = sembunyikan (perilaku Raycast).
             if let Some(window) = app.get_webview_window("main") {
                 let for_event = window.clone();
                 window.on_window_event(move |e| {
@@ -1343,8 +1222,6 @@ fn main() {
                 });
             }
 
-            // Jendela Settings: tombol X hanya menyembunyikan (bukan menutup),
-            // supaya bisa dibuka lagi tanpa membuat ulang WebView.
             if let Some(win) = app.get_webview_window("settings") {
                 let for_event = win.clone();
                 win.on_window_event(move |e| {
@@ -1360,22 +1237,16 @@ fn main() {
                 });
             }
 
-            // Pemanasan cache ikon + isi cache aplikasi di background:
-            // ekstrak ikon sekali, ke depannya scan instan + ikon asli tampil.
             let handle = app.handle().clone();
             let state_handle = app.handle().clone();
             std::thread::spawn(move || {
                 sun_core::apps::build_icon_cache(sun_platform::extract_icon_png);
-                // Isi ulang cache aplikasi (kini ikon asli tersedia). Ambil lock inisialisasi
-                // yang sama agar cold-start request tidak memicu scan kedua secara bersamaan.
                 if let Err(error) = state_handle.state::<AppState>().0.refresh(load_app_index) {
                     let _ = handle.emit_to("main", "sunny:launcher-warning", error);
                 }
                 let _ = handle.emit("sunny:apps-updated", ());
             });
 
-            // ── Service clipboard history (Fase 2) ──
-            // Load riwayat dari disk, lalu watcher polling ringan tiap 400ms.
             {
                 use std::time::Duration;
                 app.state::<ClipboardStore>().load();
@@ -1389,12 +1260,10 @@ fn main() {
                             continue;
                         }
                         last_seq = seq;
-                        // Pause aktif → jangan merekam (ala "Pause clipboard" Raycast)
                         let store = handle.state::<ClipboardStore>();
                         if store.is_paused() {
                             continue;
                         }
-                        // Isi berubah — baca teksnya
                         if let Ok(mut cb) = arboard::Clipboard::new() {
                             if let Ok(text) = cb.get_text() {
                                 if store.push(&text) {
@@ -1415,9 +1284,6 @@ fn main() {
                 });
             }
 
-            // ── Indeks file pengguna (Fase 2: "Search Files") ──
-            // Dibangun sekali di background; command `search_files` hanya
-            // membaca indeks di memori (tanpa disk IO per ketikan).
             {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
@@ -1441,8 +1307,6 @@ fn main() {
                 });
             }
 
-            // Jendela memakai `visible: false` di config agar snapshot desktop
-            // bisa diambil sebelum tampil. Tampilkan sekarang (sekalian capture).
             if !is_autostart_launch(&std::env::args().collect::<Vec<_>>()) {
                 show_or_focus_main_window(app.handle());
             }

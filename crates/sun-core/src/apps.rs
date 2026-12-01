@@ -1,8 +1,3 @@
-//! Indeks aplikasi. Port konsep dari `src/lib/services` vicinae (app scanner).
-//!
-//! Windows-first: scanning shortcut .lnk di Start Menu (ProgramData + AppData),
-//! dengan cache ikon di disk agar scan berikutnya instan.
-
 use base64::Engine;
 use serde::Serialize;
 use std::ffi::OsString;
@@ -11,21 +6,11 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AppEntry {
-    /// Nama tampilan (nama file tanpa ekstensi)
     pub name: String,
-    /// Path lengkap ke shortcut .lnk — dibuka langsung untuk meluncurkan aplikasi.
-    /// Untuk aplikasi Microsoft Store, ini berisi AppUserModelID.
     pub path: String,
-    /// Sumber entri: "start-menu" atau "store".
     pub source: &'static str,
-    /// Kategori yang ditampilkan di baris hasil ("Application", "Game", ...).
     pub category: &'static str,
-    /// Ikon aplikasi sebagai data URL PNG (None bila belum ada cache).
-    /// Ekstraksi asli dilakukan `build_icon_cache` di background.
     pub icon: Option<String>,
-    /// Alias tambahan untuk pencarian ("vsc", "code"). Kosong secara default;
-    /// hanya diisi bila sebuah aplikasi perlu bisa ditemukan lewat singkatan
-    /// yang tidak muncul di namanya.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<String>,
 }
@@ -47,7 +32,6 @@ fn scan_dir(dir: &Path, source: &'static str, out: &mut Vec<String>) {
     }
 }
 
-/// Kumpulkan path semua shortcut dari Start Menu Windows (system + user).
 fn collect_shortcuts() -> Vec<String> {
     let mut paths = Vec::new();
     let sources = [
@@ -68,10 +52,6 @@ fn collect_shortcuts() -> Vec<String> {
     paths
 }
 
-/// Kategori yang ditampilkan pada baris hasil.
-///
-/// Windows menaruh shortcut game di folder `Games`, dan utilitas sistem mudah
-/// dikenali dari namanya. Sisanya dianggap aplikasi biasa.
 fn detect_category(name: &str, path: &str) -> &'static str {
     let lower_name = name.trim().to_lowercase();
     let lower_path = path.to_lowercase();
@@ -84,8 +64,6 @@ fn detect_category(name: &str, path: &str) -> &'static str {
     }
 }
 
-/// Alias pencarian yang tidak muncul di nama aplikasi. Kosong bila nama resmi
-/// sudah cukup; daftar ini sengaja kecil agar tidak ada tebakan liar.
 fn app_keywords(name: &str) -> Vec<String> {
     let lower = name.trim().to_lowercase();
     let mut keywords: Vec<String> = Vec::new();
@@ -119,11 +97,6 @@ fn app_keywords(name: &str) -> Vec<String> {
     keywords
 }
 
-/// Windows 11 hides several shell entry points from the Start Menu, so a folder
-/// scan alone cannot find them. These are launched through the `shell:` URI
-/// scheme, which needs no extra crate and no registry access. They are only
-/// added when the corresponding `.lnk` is genuinely absent, so a user who has a
-/// real shortcut never sees a duplicate.
 pub fn shell_apps(mut apps: Vec<AppEntry>) -> Vec<AppEntry> {
     const SHELL_TARGETS: [(&str, &str, &[&str]); 2] = [
         (
@@ -155,7 +128,6 @@ pub fn shell_apps(mut apps: Vec<AppEntry>) -> Vec<AppEntry> {
     apps
 }
 
-/// Kumpulkan aplikasi lengkap dengan ikon dari cache (tanpa ekstraksi = cepat).
 pub fn scan_installed_apps() -> Vec<AppEntry> {
     let mut apps: Vec<AppEntry> = collect_shortcuts()
         .into_iter()
@@ -181,24 +153,18 @@ pub fn scan_installed_apps() -> Vec<AppEntry> {
     apps
 }
 
-/// Aplikasi Microsoft Store dalam bentuk netral, supaya `sun-core` tidak perlu
-/// bergantung pada `sun-platform`. `main.rs` yang mengonversinya.
 #[derive(Debug, Clone)]
 pub struct StoreAppInput {
     pub name: String,
-    /// AppUserModelID, mis. `5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App`.
     pub app_id: String,
-    /// Isi file logo paket (PNG), bila ada.
     pub icon_png: Option<Vec<u8>>,
 }
 
-/// Gabungkan aplikasi Start Menu dengan aplikasi Microsoft Store.
 pub fn merge_store_apps(mut apps: Vec<AppEntry>, store: Vec<StoreAppInput>) -> Vec<AppEntry> {
     let mut existing: std::collections::HashSet<String> =
         apps.iter().map(|a| a.name.to_lowercase()).collect();
 
     for app in store {
-        // Jangan duplikasi aplikasi yang sudah punya shortcut Start Menu.
         if !existing.insert(app.name.to_lowercase()) {
             continue;
         }
@@ -219,8 +185,6 @@ pub fn merge_store_apps(mut apps: Vec<AppEntry>, store: Vec<StoreAppInput>) -> V
     apps
 }
 
-/// Ekstraksi ikon yang belum ada di cache. Dipanggil dari thread background.
-/// `extractor` = `sun_platform::extract_icon_png`. Kembalikan jumlah ikon baru.
 pub fn build_icon_cache(extractor: fn(&str) -> Option<Vec<u8>>) -> usize {
     let dir = icon_cache_dir();
     let mut created = 0usize;
@@ -236,7 +200,6 @@ pub fn build_icon_cache(extractor: fn(&str) -> Option<Vec<u8>>) -> usize {
                 }
             }
         } else {
-            // Tandai gagal dengan file kosong agar tidak dipanggil lagi
             let _ = fs::write(&target, []);
         }
     }
@@ -247,8 +210,6 @@ fn icon_cache_dir() -> PathBuf {
     let base = std::env::var("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir());
-    // v2: ikon diekstrak dari target `.lnk` (tanpa overlay panah shortcut),
-    // jadi cache lama yang masih berbadge tidak boleh dipakai lagi.
     let dir = base.join("Sunny").join("icon-cache-v2");
     let _ = fs::create_dir_all(&dir);
     dir
@@ -257,14 +218,12 @@ fn icon_cache_dir() -> PathBuf {
 fn cached_icon(path: &str) -> Option<Vec<u8>> {
     let file = icon_cache_dir().join(format!("{}.png", fnv64(path)));
     let bytes = fs::read(&file).ok()?;
-    // File kosong = marka "gagal diekstrak"
     if bytes.is_empty() {
         return None;
     }
     Some(bytes)
 }
 
-/// Hash FNV-1a 64-bit untuk nama file cache.
 fn fnv64(input: &str) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
     for b in input.as_bytes() {
@@ -279,7 +238,6 @@ fn base64_encode(data: &[u8]) -> String {
     STANDARD.encode(data)
 }
 
-/// Expand `%VAR%` di path (tanpa dependensi; cukup untuk pola Start Menu).
 fn expand_env(raw: &str) -> Option<String> {
     if !raw.contains('%') {
         return Some(raw.to_string());
@@ -323,8 +281,6 @@ mod tests {
 
     #[test]
     fn shell_entries_appear_only_when_no_shortcut_exists() {
-        // Windows 11 hides Settings from the Start Menu, so the folder scan
-        // alone leaves `set` with nothing to find.
         let empty = shell_apps(Vec::new());
         let settings = empty
             .iter()
@@ -336,7 +292,6 @@ mod tests {
         );
         assert!(settings.keywords.iter().any(|word| word == "setelan"));
 
-        // A real shortcut must win, so nobody sees the same app twice.
         let existing = shell_apps(vec![entry(
             "Settings",
             r"C:\Users\me\Start Menu\Settings.lnk",

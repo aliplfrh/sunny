@@ -1,4 +1,3 @@
-//! Shared immutable index snapshots: readers copy an Arc, never every icon.
 use std::sync::{Arc, Mutex};
 
 pub struct SnapshotIndex<T> {
@@ -60,7 +59,6 @@ mod tests {
 
     #[test]
     fn hot_reads_share_the_allocation_without_cloning_entries() {
-        // Deliberately not Clone: a cache read must not need deep entry copies.
         struct Entry;
         let index = SnapshotIndex::<Entry>::default();
         let first = index.get_or_init(|| vec![Entry]).unwrap();

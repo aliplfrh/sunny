@@ -1,5 +1,3 @@
-//! Cancellation tokens for background captures; closing a window must cancel its pending show.
-
 use std::sync::Mutex;
 
 #[derive(Default)]

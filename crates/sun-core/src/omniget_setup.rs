@@ -1,5 +1,3 @@
-//! Verified, user-requested OmniGet CLI setup. No subprocess execution.
-
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, OpenOptions},
@@ -8,8 +6,6 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-/// Pinned Windows x64 archive and digest published on getomniget.com/download.
-/// Updating this pair requires reviewing the upstream CLI contract again.
 pub const PACKAGE_URL: &str =
     "https://getomniget.com/dl/v1.0.2/omniget-cli-1.0.2-x86_64-pc-windows-msvc.zip";
 pub const PACKAGE_SHA256: &str = "e6757ba744692d2fd9ac17e3fb7680fe89a5df5c665cbfd5d2799f49c7f278ab";
@@ -158,7 +154,6 @@ mod tests {
         zip.finish().unwrap().into_inner()
     }
 
-    /// Temp folder that removes itself, so a failed assertion leaves nothing behind.
     struct Scratch(std::path::PathBuf);
 
     impl Scratch {
@@ -245,7 +240,6 @@ mod tests {
         install_verified(&bytes, &path, &digest(&bytes)).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"MZnew");
 
-        // A directory at the target makes the final rename fail.
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         let unrelated = scratch.0.join("unrelated.tmp");

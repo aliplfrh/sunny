@@ -1,4 +1,3 @@
-// Isolated frontend regression tests. No native app, OS input, or npm dependencies.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -203,14 +202,12 @@ test("a command that needs a deliberate pick cannot run from row 0 on Enter", as
   const index = f.run('items.findIndex((item) => item.cmd === "video")');
   assert.ok(index >= 0, "Video Download is searchable");
   assert.equal(f.run(`items[${index}].requiresManualSelection`), true);
-  // Row 0 is not the video command, so select it explicitly to test the guard.
   f.run(`selected = ${index}; selectionMoved = false; render();`);
   assert.match(f.nodes.list.querySelector(".selected").className, /needs-pick/);
   await f.key("Enter");
   assert.equal(f.calls.some((c) => c.command === "video_start"), false, "Enter did not start a download");
   assert.equal(f.run("mode"), "apps", "Enter did not switch mode");
   assert.match(f.nodes.launcherStatus.textContent, /select|↑|↓/i);
-  // After the user moves the selection, the same row opens.
   await f.key("ArrowDown");
   f.run(`selected = ${index}; selectionMoved = true; render();`);
   await f.key("Enter");
@@ -385,8 +382,6 @@ test("root results and files have visible nonselectable groups in keyboard order
     search_files: { ready: true, total: 1, items: [{ item: { name: "Document", path: "doc.txt" } }] },
   } });
   await f.search("emoji");
-  // "emoji" names a command, so the command gets its own section after Results
-  // instead of splitting the app list.
   assert.deepEqual(f.headings(), ["Results", "Commands", "Files"]);
   assert.equal(f.nodes.list.querySelectorAll(".item").length, 4);
   assert.equal(f.run("items.length"), 4);
@@ -407,7 +402,6 @@ test("each section heading appears at most once, even when commands and results 
   assert.deepEqual(headings, [...new Set(headings)], "no repeated heading");
   assert.equal(headings.filter((h) => h === "Results").length, 1);
   assert.equal(headings.filter((h) => h === "Commands").length, 1);
-  // The Settings command still ranks first because Results precedes Commands.
   assert.equal(f.run("items[0].group"), "Results");
 });
 
@@ -558,7 +552,6 @@ test("a repeated activation cannot open the browser twice", async () => {
   assert.equal(f.run("items[0].kind"), "web");
   f.calls.length = 0;
 
-  // Enter held down, or a second click, while the first launch is still in flight.
   const first = f.run("activate(0)");
   const second = f.run("activate(0)");
   await f.settle();
@@ -576,7 +569,6 @@ test("holding Enter does not launch the same row repeatedly", async () => {
   await f.search("notes");
   f.calls.length = 0;
 
-  // Auto-repeat sends several Enter events with repeat set.
   for (let i = 0; i < 3; i++) await f.key("Enter", { repeat: true });
   await f.key("Enter");
 
@@ -1028,19 +1020,16 @@ test("Search Files command is hidden while root file search covers it", async ()
   } });
   const filesCommands = () => f.run('items.filter((item) => item.cmd === "files").length');
 
-  // Root file search is on, so a separate command would duplicate its Files section.
   await f.search("fil");
   assert.equal(filesCommands(), 0);
   await f.search("search");
   assert.equal(filesCommands(), 0);
 
-  // Typing the command's own name keeps it reachable.
   await f.search("search files");
   assert.equal(filesCommands(), 1);
   await f.search("files");
   assert.equal(filesCommands(), 1);
 
-  // With root file search off the command is the only route, so it always shows.
   const off = await fixture({ settings: { include_files: false }, responses: { search_apps: [] } });
   await off.search("fil");
   assert.equal(off.run('items.filter((item) => item.cmd === "files").length'), 1);
@@ -1081,15 +1070,12 @@ test("a trailing question mark offers a web search in the configured engine", as
   assert.equal(web.engine, "duckduckgo");
   assert.equal(web.text, "rust ownership");
 
-  // A leading question mark works too.
   await f.search("?rust ownership");
   assert.equal(f.run('items.find((i) => i.kind === "web").text'), "rust ownership");
 
-  // Without the marker there is no web row.
   await f.search("rust ownership");
   assert.equal(f.run('items.filter((i) => i.kind === "web").length'), 0);
 
-  // A bare marker is not a search.
   await f.search("?");
   assert.equal(f.run('items.filter((i) => i.kind === "web").length'), 0);
 });
@@ -1157,7 +1143,6 @@ test("local providers start together and apps render before slow files", async (
   resolveCalc(null);
   await f.settle();
   assert.equal(f.run("items[0].name"), "Fast app");
-  // Even after keyboard navigation the file append must not reset selection.
   await f.key("ArrowDown");
   resolveFiles({ ready: true, total: 1, items: [{ item: { name: "File", path: "file.txt" } }] });
   await pending;
@@ -1221,7 +1206,6 @@ test("Enter passes the captured marked query, and browser failures stay visible"
 
 /* ── Settings UX: section search, per-row reset, empty state, inline values ── */
 
-// Labels of the settings rows currently rendered, in order.
 const settingLabels = (f) => f.nodes.settingsBody.querySelectorAll(".t").map((node) => node.textContent);
 const settingRow = (f, label) => f.nodes.settingsBody.querySelectorAll(".settings-row")
   .find((row) => row.children[0].children[0].textContent === label);
@@ -1240,21 +1224,15 @@ test("settings search matches a section name and keeps every row of that section
 
   await filterSettings(f, "window");
   const labels = settingLabels(f);
-  // "window" names the section, so its rows survive even though none of them
-  // contain the word in their own label or description.
   for (const label of ["Opacity", "Blur UI", "Window Mode", "Show Footer Hints"]) {
     assert.ok(labels.includes(label), `Window section keeps "${label}"`);
   }
-  // Sections that neither match by name nor hold a matching row are gone.
   assert.equal(labels.includes("Accent Color"), false);
   assert.equal(labels.includes("Include Files in Root Search"), false);
 
-  // A row-level match still works without the section name. A description hit
-  // counts too ("Blur UI" explains that it is visible below 100% opacity).
   await filterSettings(f, "opacity");
   assert.deepEqual(settingLabels(f), ["Opacity", "Blur UI"]);
 
-  // Clearing brings everything back.
   await filterSettings(f, "");
   assert.ok(settingLabels(f).length > 4);
 });
@@ -1266,7 +1244,6 @@ test("each changed row offers a reset that writes the shipped default immediatel
   f.run('settingsTab = "launcher"; renderSettings();');
   await f.settle();
 
-  // Only the two changed rows carry a reset, so a default row stays quiet.
   const resets = f.nodes.settingsBody.querySelectorAll(".row-reset");
   assert.equal(resets.length, 2);
   assert.ok(settingRow(f, "Opacity").children[1].querySelector(".row-reset"));
@@ -1280,12 +1257,9 @@ test("each changed row offers a reset that writes the shipped default immediatel
   const saved = f.calls.filter((call) => call.command === "settings_update").pop();
   assert.equal(saved.args.settings.opacity, 100);
   assert.equal(f.run("SETTINGS.opacity"), 100);
-  // The reset is gone now that the row matches the default again, and focus
-  // moved to the control that stayed in its place.
   assert.equal(settingRow(f, "Opacity").children[1].querySelector(".row-reset"), null);
   assert.equal(settingRow(f, "Opacity").children[1].querySelector("input").focused, true);
 
-  // The default table the buttons read from must match the launcher's accent.
   assert.equal(f.run("SETTINGS_DEFAULTS.accent"), f.run("DEFAULT_ACCENT"));
   assert.equal(f.run('JSON.stringify(Object.keys(SETTINGS_DEFAULTS).sort())'),
     f.run('JSON.stringify(["accent","backspace_back","blur_ui","file_results","font","font_size",'
@@ -1305,9 +1279,6 @@ test("identity and path rows never offer a reset", async () => {
 test("every entry in the defaults table has a row that can reach it", async () => {
   const f = await fixture({ settingsWindow: true });
   await f.settle();
-  // Make every resettable field differ from its default, then count the reset
-  // buttons per tab. A typo in a row's field name, or a table entry with no
-  // row, makes the total disagree with the table.
   f.run(`
     for (const [key, value] of Object.entries(SETTINGS_DEFAULTS)) {
       SETTINGS[key] = typeof value === "boolean" ? !value
@@ -1361,7 +1332,6 @@ test("Esc in the search box clears the filter before it closes the window", asyn
   assert.equal(f.run("settingsFilter"), "");
   assert.equal(f.run("settingsOpen"), true, "the panel is still open");
   assert.equal(f.calls.some((call) => call.command === "settings_close"), false);
-  // Outside the search box Esc still closes, as the footer promises.
   await f.key("Escape");
   assert.equal(f.run("settingsOpen"), false);
 });
@@ -1373,20 +1343,16 @@ test("hotkey recording is scoped to the recorder and cancels on blur, focusout a
   const rec = f.nodes.settingsBody.querySelectorAll(".hotkey-btn")[0];
   assert.ok(rec);
 
-  // Clicking Record starts capture only on that control.
   rec.onclick();
   assert.equal(f.run("capturingHotkey"), true);
   f.context.document.activeElement = rec;
   f.calls.length = 0;
-  // A key aimed at the search box is never treated as the new hotkey.
   await f.key("v", { ctrlKey: true, target: f.nodes.settingsSearch });
   assert.equal(f.calls.filter((c) => c.command === "settings_update").length, 0);
 
-  // Leaving the recorder by focusout cancels without saving.
   f.dispatch("focusout", { target: rec });
   assert.equal(f.run("capturingHotkey"), false);
 
-  // Outside click and window blur also cancel.
   rec.onclick();
   f.dispatch("pointerdown", { target: f.nodes.settingsSearch });
   assert.equal(f.run("capturingHotkey"), false);
@@ -1476,7 +1442,6 @@ test("theme, window mode and toggles print their current value inline", async ()
   assert.equal(rowValue(f, "Include Files in Root Search"), "Off");
   assert.equal(rowValue(f, "Blur UI"), "On");
   assert.equal(rowValue(f, "Show Footer Hints"), "Off");
-  // Values follow the control, so the row never shows a stale state.
   await settingRow(f, "Blur UI").children[1].querySelector(".switch").click();
   await f.settle();
   assert.equal(rowValue(f, "Blur UI"), "Off");
