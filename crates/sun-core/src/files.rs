@@ -167,29 +167,8 @@ fn walk(
 fn names_the_query(name: &str, needle: &str) -> bool {
     let mut folded = String::with_capacity(name.len());
     write_searchable(name, &mut folded);
-    let folded = folded.to_lowercase();
     let needle = needle.trim().to_lowercase();
-    if needle.is_empty() {
-        return false;
-    }
-    if folded.contains(&needle) {
-        return true;
-    }
-    let bytes = folded.as_bytes();
-    let mut from = 0;
-    while let Some(offset) = folded[from..].find(&needle) {
-        let start = from + offset;
-        let at_boundary = start == 0
-            || matches!(
-                bytes[start - 1],
-                b'\t' | b'\n' | b' ' | b'-' | b'.' | b'/' | b'(' | b')' | b'[' | b']'
-            );
-        if at_boundary {
-            return true;
-        }
-        from = start + 1;
-    }
-    false
+    !needle.is_empty() && folded.to_lowercase().contains(&needle)
 }
 
 pub fn search(index: &[FileEntry], query: &str, limit: usize) -> Vec<RankedFile> {

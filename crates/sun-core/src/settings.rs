@@ -263,8 +263,10 @@ mod tests {
 
     #[test]
     fn accent_falls_back_to_default() {
-        let mut s = Settings::default();
-        s.accent = "not-a-color".into();
+        let mut s = Settings {
+            accent: "not-a-color".into(),
+            ..Default::default()
+        };
         s.normalize();
         assert_eq!(s.accent, "#f08c28");
     }

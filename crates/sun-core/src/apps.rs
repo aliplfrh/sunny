@@ -1,6 +1,5 @@
 use base64::Engine;
 use serde::Serialize;
-use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -15,7 +14,7 @@ pub struct AppEntry {
     pub keywords: Vec<String>,
 }
 
-fn scan_dir(dir: &Path, source: &'static str, out: &mut Vec<String>) {
+fn scan_dir(dir: &Path, out: &mut Vec<String>) {
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
         Err(_) => return,
@@ -23,8 +22,11 @@ fn scan_dir(dir: &Path, source: &'static str, out: &mut Vec<String>) {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            scan_dir(&path, source, out);
-        } else if path.extension() == Some(&OsString::from("lnk")) {
+            scan_dir(&path, out);
+        } else if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+        {
             if let Some(p) = path.to_str() {
                 out.push(p.to_string());
             }
@@ -35,18 +37,12 @@ fn scan_dir(dir: &Path, source: &'static str, out: &mut Vec<String>) {
 fn collect_shortcuts() -> Vec<String> {
     let mut paths = Vec::new();
     let sources = [
-        (
-            "start-menu-system",
-            "%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs",
-        ),
-        (
-            "start-menu-user",
-            "%AppData%\\Microsoft\\Windows\\Start Menu\\Programs",
-        ),
+        "%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs",
+        "%AppData%\\Microsoft\\Windows\\Start Menu\\Programs",
     ];
-    for (_, raw) in &sources {
+    for raw in sources {
         if let Some(dir) = expand_env(raw) {
-            scan_dir(Path::new(&dir), "start-menu", &mut paths);
+            scan_dir(Path::new(&dir), &mut paths);
         }
     }
     paths
@@ -124,7 +120,7 @@ pub fn shell_apps(mut apps: Vec<AppEntry>) -> Vec<AppEntry> {
             keywords: keywords.iter().map(|word| (*word).to_string()).collect(),
         });
     }
-    apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    apps.sort_by_key(|a| a.name.to_lowercase());
     apps
 }
 
@@ -149,7 +145,7 @@ pub fn scan_installed_apps() -> Vec<AppEntry> {
             }
         })
         .collect();
-    apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    apps.sort_by_key(|a| a.name.to_lowercase());
     apps
 }
 
@@ -181,7 +177,7 @@ pub fn merge_store_apps(mut apps: Vec<AppEntry>, store: Vec<StoreAppInput>) -> V
         });
     }
 
-    apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    apps.sort_by_key(|a| a.name.to_lowercase());
     apps
 }
 
@@ -194,10 +190,8 @@ pub fn build_icon_cache(extractor: fn(&str) -> Option<Vec<u8>>) -> usize {
             continue;
         }
         if let Some(png) = extractor(&path) {
-            if png.len() > 64 {
-                if fs::write(&target, &png).is_ok() {
-                    created += 1;
-                }
+            if png.len() > 64 && fs::write(&target, &png).is_ok() {
+                created += 1;
             }
         } else {
             let _ = fs::write(&target, []);
@@ -247,9 +241,7 @@ fn expand_env(raw: &str) -> Option<String> {
     while let Some(start) = rest.find('%') {
         result.push_str(&rest[..start]);
         rest = &rest[start + 1..];
-        let Some(end) = rest.find('%') else {
-            return None;
-        };
+        let end = rest.find('%')?;
         let var = &rest[..end];
         if var.is_empty() {
             return None;
@@ -357,6 +349,42 @@ mod tests {
             detect_category("Notepad", r"C:\Start Menu\Programs\Notepad.lnk"),
             "Application"
         );
+    }
+
+    #[test]
+    fn shortcut_scan_matches_lnk_case_insensitively() {
+        let dir = std::env::temp_dir().join(format!("sunny-lnk-scan-{}", std::process::id()));
+        let nested = dir.join("nested");
+        fs::create_dir_all(&nested).expect("create temp tree");
+        fs::write(dir.join("lower.lnk"), b"x").expect("write lower");
+        fs::write(dir.join("upper.LNK"), b"x").expect("write upper");
+        fs::write(dir.join("mixed.LnK"), b"x").expect("write mixed");
+        fs::write(dir.join("notes.txt"), b"x").expect("write non-shortcut");
+        fs::write(nested.join("nested.LNK"), b"x").expect("write nested");
+
+        let mut found = Vec::new();
+        scan_dir(&dir, &mut found);
+        found.sort();
+
+        let expected = ["lower.lnk", "mixed.LnK", "nested.LNK", "upper.LNK"];
+        let names: Vec<String> = found
+            .iter()
+            .map(|p| {
+                Path::new(p)
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        let mut expected_sorted = expected.map(str::to_string).to_vec();
+        expected_sorted.sort();
+        assert_eq!(
+            names, expected_sorted,
+            "Windows extensions are case-insensitive"
+        );
+
+        fs::remove_dir_all(&dir).expect("cleanup");
     }
 
     #[test]

@@ -108,12 +108,14 @@ mod windows_imp {
             return None;
         }
 
-        let result = (|| unsafe {
+        // SAFETY: GetDC returns a live device context for this thread and ReleaseDC
+        // releases it; bitmap_to_png only reads through it while it is alive.
+        let result = unsafe {
             let hdc = GetDC(None);
             let png = bitmap_to_png(hdc, color);
             ReleaseDC(None, hdc);
             png
-        })();
+        };
 
         unsafe {
             let _ = DeleteObject(color.into());
@@ -155,14 +157,14 @@ mod windows_imp {
         }
 
         let mut has_alpha = false;
-        for px in buf.chunks_exact_mut(4) {
+        for px in buf.as_chunks_mut::<4>().0 {
             if px[3] != 0 {
                 has_alpha = true;
                 break;
             }
         }
         let mut rgba = Vec::with_capacity(buf.len());
-        for px in buf.chunks_exact(4) {
+        for px in buf.as_chunks::<4>().0 {
             let a = if has_alpha {
                 px[3]
             } else {
@@ -282,7 +284,7 @@ pub fn list_store_apps() -> Vec<StoreApp> {
             });
         }
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     out.dedup_by(|a, b| a.app_id == b.app_id);
     out
 }
@@ -478,7 +480,7 @@ fn resolve_logo_variant(base: &std::path::Path) -> Option<std::path::PathBuf> {
                     .map(|s| s * 100)
             })
             .unwrap_or(0);
-        if best.as_ref().map_or(true, |(b, _)| score > *b) {
+        if best.as_ref().is_none_or(|(b, _)| score > *b) {
             best = Some((score, entry.path()));
         }
     }

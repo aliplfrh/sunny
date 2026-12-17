@@ -881,11 +881,9 @@ async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
                     total = len;
                 }
                 downloaded += chunk as u64;
-                let pct = if total > 0 {
-                    (downloaded * 100 / total).min(100) as u8
-                } else {
-                    0
-                };
+                let pct = (downloaded * 100)
+                    .checked_div(total)
+                    .map_or(0, |pct| pct.min(100) as u8);
                 let _ = handle.emit("sunny:update-progress", pct);
             },
             || {},

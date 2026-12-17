@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn usage_count_is_exposed_for_tiebreaks_without_leaking_records() {
-        let apps = vec![app("Alpha"), app("Beta")];
+        let apps = [app("Alpha"), app("Beta")];
         let mut history = LauncherHistory::in_memory();
         assert_eq!(history.usage_count(&apps[0].path), 0, "unknown app is zero");
         history.record_launch(&apps[0].path).unwrap();
