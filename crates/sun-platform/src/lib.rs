@@ -102,21 +102,26 @@ mod windows_imp {
         }
         let color = ii.hbmColor;
         if color.is_invalid() {
+            // SAFETY: GetIconInfo transferred ownership of the mask to us.
             unsafe {
                 let _ = DeleteObject(ii.hbmMask.into());
             }
             return None;
         }
 
-        // SAFETY: GetDC returns a live device context for this thread and ReleaseDC
-        // releases it; bitmap_to_png only reads through it while it is alive.
+        // SAFETY: Only use a valid screen DC, then release it on this thread.
         let result = unsafe {
             let hdc = GetDC(None);
-            let png = bitmap_to_png(hdc, color);
-            ReleaseDC(None, hdc);
-            png
+            if hdc.is_invalid() {
+                None
+            } else {
+                let png = bitmap_to_png(hdc, color);
+                ReleaseDC(None, hdc);
+                png
+            }
         };
 
+        // SAFETY: Both bitmaps belong to us even if GetDC failed.
         unsafe {
             let _ = DeleteObject(color.into());
             let _ = DeleteObject(ii.hbmMask.into());

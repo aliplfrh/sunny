@@ -353,7 +353,8 @@ mod tests {
 
     #[test]
     fn shortcut_scan_matches_lnk_case_insensitively() {
-        let dir = std::env::temp_dir().join(format!("sunny-lnk-scan-{}", std::process::id()));
+        let scratch = tempfile::tempdir().expect("create isolated shortcut directory");
+        let dir = scratch.path();
         let nested = dir.join("nested");
         fs::create_dir_all(&nested).expect("create temp tree");
         fs::write(dir.join("lower.lnk"), b"x").expect("write lower");
@@ -363,28 +364,15 @@ mod tests {
         fs::write(nested.join("nested.LNK"), b"x").expect("write nested");
 
         let mut found = Vec::new();
-        scan_dir(&dir, &mut found);
-        found.sort();
+        scan_dir(dir, &mut found);
 
         let expected = ["lower.lnk", "mixed.LnK", "nested.LNK", "upper.LNK"];
-        let names: Vec<String> = found
+        let mut names: Vec<_> = found
             .iter()
-            .map(|p| {
-                Path::new(p)
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned()
-            })
+            .map(|p| Path::new(p).file_name().unwrap().to_str().unwrap())
             .collect();
-        let mut expected_sorted = expected.map(str::to_string).to_vec();
-        expected_sorted.sort();
-        assert_eq!(
-            names, expected_sorted,
-            "Windows extensions are case-insensitive"
-        );
-
-        fs::remove_dir_all(&dir).expect("cleanup");
+        names.sort_unstable();
+        assert_eq!(names, expected, "Windows extensions are case-insensitive");
     }
 
     #[test]
